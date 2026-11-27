@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512">
+  <defs>
+    <g id="spike">
+      <ellipse cx="0" cy="0" rx="22" ry="7" fill="#070808"/>
+      <path d="M-15 0-3-69 17-2 0 4Z" fill="#52524a" stroke="#151714" stroke-width="2" stroke-linejoin="round"/>
+      <path d="M-15 0-3-69 0 4Z" fill="#a49d87"/>
+      <path d="m-3-69 3 73 17-6Z" fill="#4a4b44"/>
+      <path d="m-3-65 2 48" fill="none" stroke="#d9cdb0" stroke-opacity=".57" stroke-width="2"/>
+    </g>
+  </defs>
+  <g opacity=".72">
+    <use href="#spike" transform="translate(139 232) scale(.72)"/>
+    <use href="#spike" transform="translate(239 220) scale(.77)"/>
+    <use href="#spike" transform="translate(344 236) scale(.69)"/>
+  </g>
+  <g opacity=".9">
+    <use href="#spike" transform="translate(105 322) scale(.85)"/>
+    <use href="#spike" transform="translate(198 312) scale(.93)"/>
+    <use href="#spike" transform="translate(304 320) scale(.88)"/>
+    <use href="#spike" transform="translate(404 306) scale(.83)"/>
+  </g>
+  <use href="#spike" transform="translate(151 403) scale(1.07)"/>
+  <use href="#spike" transform="translate(258 399)"/>
+  <use href="#spike" transform="translate(366 397) scale(1.04)"/>
+</svg>

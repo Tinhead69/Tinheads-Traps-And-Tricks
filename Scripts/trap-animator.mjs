@@ -1,10 +1,71 @@
-import { saveControls, damageControls, damageConfig, validateConsequences, requestTrapSave } from "./trap-saves.mjs";
-import { registerPitActions } from "./pit-trap.mjs";
+import { FLOOR_PIT, openFloorPit, sceneDocumentById } from "./tile-snapshot.mjs";
 
 const ID = "trap-animator";
 const CHANNEL = `module.${ID}`;
 const DART_TEXTURE = `modules/${ID}/art/dart.svg`;
+const DEFAULT_SAVE_DC = 15;
 const DART_WIDTH_PIXELS = 96;
+
+Hooks.once("init", () => {
+  const { RegionBehaviorType } = foundry.data.regionBehaviors;
+  const { BooleanField, NumberField, StringField } = foundry.data.fields;
+  const { TOKEN_MOVE_IN } = CONST.REGION_EVENTS;
+  const dartWall = `${ID}.dartWall`;
+  const tileField = () => new StringField({
+    initial: "", label: "Trigger tile ID or UUID", hint: "Use the ID or UUID of a tile in this scene."
+  });
+
+  class FloorPit extends RegionBehaviorType {
+    static defineSchema() {
+      return {
+        tileId: tileField(),
+        spikes: new BooleanField({
+          initial: false, label: "Spiked pit", hint: "Reveal spikes when the pit opens."
+        })
+      };
+    }
+
+    static events = {
+      [TOKEN_MOVE_IN]: async function () {
+        if (!game.users.activeGM?.isSelf) return;
+        const tile = sceneDocumentById(this.scene.tiles, this.tileId);
+        if (tile) await openFloorPit(tile, this.spikes);
+      }
+    };
+  }
+
+  class DartWall extends RegionBehaviorType {
+    static defineSchema() {
+      return {
+        tileId: tileField(),
+        wallId: new StringField({ initial: "", label: "Launch wall ID or UUID" }),
+        requestSave: new BooleanField({ initial: true, label: "Request Dexterity save (D&D 5e)" }),
+        saveDC: new NumberField({ initial: DEFAULT_SAVE_DC, min: 1, integer: true, label: "Save DC" })
+      };
+    }
+
+    static events = {
+      [TOKEN_MOVE_IN]: async function ({ data }) {
+        if (!game.users.activeGM?.isSelf) return;
+        const tile = sceneDocumentById(this.scene.tiles, this.tileId);
+        if (!tile) return;
+        const wall = sceneDocumentById(this.scene.walls, this.wallId);
+        if (this.wallId.trim() && !wall) {
+          ui.notifications.warn("Trap Animator could not find the Dart Wall's launch wall in this scene.");
+          return;
+        }
+        await triggerDartWall({
+          tile, tokens: [data.token], method: "enter",
+          action: { data: { wall: wall && { id: wall.uuid }, requestSave: this.requestSave, saveDC: this.saveDC } }
+        });
+      }
+    };
+  }
+
+  Object.assign(CONFIG.RegionBehavior.dataModels, { [FLOOR_PIT]: FloorPit, [dartWall]: DartWall });
+  Object.assign(CONFIG.RegionBehavior.typeLabels, { [FLOOR_PIT]: "Floor Pit", [dartWall]: "Dart Wall" });
+  Object.assign(CONFIG.RegionBehavior.typeIcons, { [FLOOR_PIT]: "fa-solid fa-square-caret-down", [dartWall]: "fa-solid fa-arrow-right" });
+});
 
 Hooks.once("setupTileActions", (tiles) => {
   tiles.registerTileGroup(ID, "Trap Animator");
@@ -25,25 +86,49 @@ Hooks.once("setupTileActions", (tiles) => {
       { id: "originX", name: "Launch X", type: "number", defvalue: "",
         help: "Used when no wall is selected. Leave both coordinates blank to fire from the midpoint of the tile’s left edge." },
       { id: "originY", name: "Launch Y", type: "number", defvalue: "" },
-      ...saveControls,
-      ...damageControls
+      { id: "requestSave", name: "Request Dexterity save", type: "checkbox", defvalue: true,
+        conditional: () => game.system.id === "dnd5e" },
+      { id: "saveDC", name: "Save DC", type: "number", min: 1, step: 1, defvalue: DEFAULT_SAVE_DC,
+        conditional: () => game.system.id === "dnd5e" }
     ],
     fn: triggerDartWall,
     content: async () => '<span class="action-style">Dart Wall</span>'
   });
-  registerPitActions(tiles);
 });
 
 Hooks.once("ready", () => {
   game.socket.on(CHANNEL, playOnViewedScene);
 });
 
-async function triggerDartWall({ tile, tokens = [], action, stopdata, method }) {
+Hooks.on("renderChatMessageHTML", (message, html) => {
+  const tokenUuid = message.getFlag(ID, "saveToken");
+  const dc = getSaveDC(message.getFlag(ID, "saveDC"));
+  const button = html.querySelector("[data-trap-animator-save]");
+  if (!tokenUuid || !button || game.system.id !== "dnd5e") return;
+
+  button.addEventListener("click", async () => {
+    button.disabled = true;
+    try {
+      const token = await fromUuid(tokenUuid);
+      const actor = token?.actor;
+      if (!actor?.isOwner || typeof actor.rollSavingThrow !== "function") {
+        ui.notifications.warn("You need ownership of the triggering character to roll this save.");
+        return;
+      }
+      await actor.rollSavingThrow({ ability: "dex", target: dc });
+    } catch (error) {
+      console.error("Trap Animator | Saving throw failed", error);
+      ui.notifications.error("The dart wall saving throw could not be rolled.");
+    } finally {
+      button.disabled = false;
+    }
+  });
+});
+
+async function triggerDartWall({ tile, tokens = [], action, method }) {
   const scene = tile.parent;
   const gridSize = scene.dimensions.size;
   const settings = action.data ?? {};
-  const consequences = damageConfig(settings);
-  if (game.system.id === "dnd5e") validateConsequences(consequences);
   const wallUuid = settings.wall?.id;
   const wall = wallUuid ? scene.walls.get(wallUuid.split(".").at(-1)) : null;
   if (wallUuid && wall?.uuid !== wallUuid) {
@@ -77,19 +162,16 @@ async function triggerDartWall({ tile, tokens = [], action, stopdata, method }) 
 
   for (const token of new Set(tokens)) {
     if (!(token instanceof CONFIG.Token.documentClass) || token.parent !== scene) continue;
-    const isMovementTrigger = ["enter", "exit", "movement", "stop"].includes(method);
-    const monkDestination = stopdata?.document?.id === token.id ? stopdata.dest : null;
-    const destination = [
-      monkDestination,
-      isMovementTrigger ? token.movement?.destination : null
-    ].find(point => Number.isFinite(point?.x) && Number.isFinite(point?.y));
-    const target = token.getCenterPoint(destination ?? {});
+    const center = token.getCenterPoint();
+    const target = method === "enter"
+      ? { x: tileCenter.x, y: tileCenter.y, elevation: center.elevation }
+      : center;
     const effect = { sceneId: scene.id, tokenId: token.id, origin: launch, target, wallSpread };
     game.socket.emit(CHANNEL, effect);
     playOnViewedScene(effect);
 
     if (game.system.id === "dnd5e" && (settings.requestSave ?? true)) {
-      await requestTrapSave(token, { ...consequences, title: "Dart Wall", ability: "dex", dc: settings.saveDC });
+      await requestDexteritySave(token, getSaveDC(settings.saveDC));
     }
   }
 }
@@ -97,6 +179,29 @@ async function triggerDartWall({ tile, tokens = [], action, stopdata, method }) 
 function parseCoordinate(value) {
   if (value == null || String(value).trim() === "") return NaN;
   return Number(value);
+}
+
+function getSaveDC(value) {
+  const dc = typeof value === "string" ? Number(value) : value;
+  return Number.isSafeInteger(dc) && dc > 0 ? dc : DEFAULT_SAVE_DC;
+}
+
+async function requestDexteritySave(token, dc) {
+  const actor = token.actor;
+  if (typeof actor?.rollSavingThrow !== "function" || !actor.system.abilities?.dex) return;
+  const whisper = game.users
+    .filter((user) => user.isGM || actor.testUserPermission(user, "OWNER"))
+    .map((user) => user.id);
+  if (!whisper.length) return;
+
+  const ChatMessage = CONFIG.ChatMessage.documentClass;
+  await ChatMessage.create({
+    speaker: ChatMessage.getSpeaker({ scene: token.parent, token, actor, alias: token.name }),
+    content: `<p><strong>Dart Wall</strong> &middot; Make a DC ${dc} Dexterity saving throw.</p>
+      <button type="button" data-trap-animator-save>Roll Dexterity Save</button>`,
+    whisper,
+    flags: { [ID]: { saveToken: token.uuid, saveDC: dc } }
+  });
 }
 
 function playOnViewedScene(effect) {
@@ -120,25 +225,23 @@ async function playVolley(origin, target, gridSize, wallSpread) {
   if (!Number.isFinite(distance) || distance < 1) return;
 
   const scene = canvas.scene;
-  const stage = canvas.stage;
+  const level = canvas.level;
+  const layer = canvas.interface;
   const texture = await foundry.canvas.loadTexture(DART_TEXTURE);
   if (!texture?.width) throw new Error("Dart texture could not be loaded.");
-  if (!canvas.ready || canvas.scene !== scene || canvas.stage !== stage) return;
-  const layer = new PIXI.Container();
-  layer.eventMode = "none";
-  layer.zIndex = Number.MAX_SAFE_INTEGER;
-  stage.addChild(layer);
-  stage.sortChildren();
 
   const spreadX = -dy / distance * gridSize * 0.14;
   const spreadY = dx / distance * gridSize * 0.14;
   const duration = Math.min(650, Math.max(180, 110 * distance / gridSize));
   const { CanvasAnimation } = foundry.canvas.animation;
 
-  try {
-    await Promise.all([-1, 0, 1].map(async (lane, index) => {
+  const canPlay = () => canvas.ready && canvas.scene === scene && canvas.level === level
+    && canvas.interface === layer && !layer.destroyed;
+  if (!canPlay()) return;
+
+  await Promise.all([-1, 0, 1].map(async (lane, index) => {
     if (index) await new Promise(resolve => setTimeout(resolve, index * 70));
-    if (!canvas.ready || canvas.scene !== scene || canvas.stage !== stage || layer.destroyed) return;
+    if (!canPlay()) return;
 
     const startX = origin.x + lane * (wallSpread?.x ?? spreadX);
     const startY = origin.y + lane * (wallSpread?.y ?? spreadY);
@@ -151,8 +254,8 @@ async function playVolley(origin, target, gridSize, wallSpread) {
     dart.position.set(startX, startY);
     dart.rotation = Math.atan2(endY - startY, endX - startX);
 
+    // The interface group renders above Foundry's wall, lighting, and fog effects.
     try {
-      // This container is a sibling above all scene groups, including tokens.
       layer.addChild(dart);
       await CanvasAnimation.animate([
         { parent: dart, attribute: "x", to: endX },
@@ -161,9 +264,5 @@ async function playVolley(origin, target, gridSize, wallSpread) {
     } finally {
       if (!dart.destroyed) dart.destroy();
     }
-    }));
-  } finally {
-    if (!layer.destroyed) layer.destroy({ children: true });
-  }
+  }));
 }
-

@@ -1,7 +1,7 @@
 {
   "id": "trap-animator",
   "title": "Trap Animator",
-  "description": "Animated dart walls and opening pit traps with configurable saves, damage, and follow-up effects for Monk's Active Tile Triggers.",
+  "description": "Adds floor pits and dart walls to Foundry's native Scene Regions, with optional Monk's Active Tile Triggers support for Dart Wall.",
   "version": "0.2.1",
   "manifest": "https://raw.githubusercontent.com/Tinhead69/Tinheads-Traps-And-Tricks/main/module.json",
   "download": "https://github.com/Tinhead69/Tinheads-Traps-And-Tricks/archive/refs/heads/main.zip",
@@ -9,19 +9,12 @@
     "minimum": "14",
     "maximum": "14"
   },
-  "esmodules": [
-    "Scripts/trap-animator.mjs"
-  ],
+  "esmodules": ["Scripts/trap-animator.mjs"],
   "socket": true,
-  "relationships": {
-    "requires": [
-      {
-        "id": "monks-active-tiles",
-        "type": "module",
-        "compatibility": {
-          "minimum": "14.01"
-        }
-      }
-    ]
+  "documentTypes": {
+    "RegionBehavior": {
+      "floorPit": {},
+      "dartWall": {}
+    }
   }
 }

@@ -1,1 +1,21 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256"><rect width="256" height="256" fill="#000"/></svg>
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512">
+  <defs>
+    <radialGradient id="depth" cx=".48" cy=".65" r=".58">
+      <stop stop-color="#030405"/>
+      <stop offset="1" stop-color="#191815"/>
+    </radialGradient>
+    <linearGradient id="stone" x2="0" y2="1">
+      <stop stop-color="#766957"/>
+      <stop offset="1" stop-color="#312b24"/>
+    </linearGradient>
+  </defs>
+  <path fill="#221e18" d="M0 0h512v512H0z"/>
+  <path fill="url(#depth)" d="M62 68h388v376H62z"/>
+  <path fill="url(#stone)" d="M0 0h512l-62 68H62z"/>
+  <path fill="#44392e" d="M0 0l62 68v376L0 512z"/>
+  <path fill="#352d26" d="M512 0l-62 68v376l62 68z"/>
+  <path fill="#665646" d="M0 512l62-68h388l62 68z"/>
+  <path fill="none" stroke="#a99a80" stroke-opacity=".45" stroke-width="3" d="M6 4h500M5 507h502"/>
+  <path fill="none" stroke="#1b1713" stroke-opacity=".65" stroke-width="4" d="m112 0 17 68M260 0l-9 68M399 0l-19 68M0 176l62 13M0 346l62-10m388-165 62-18m-62 180 62 11M124 444l-14 68m143-68 7 68m123-68 21 68"/>
+  <path fill="none" stroke="#100e0d" stroke-width="5" d="M62 68h388v376H62z"/>
+</svg>
