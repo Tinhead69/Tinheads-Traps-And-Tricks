@@ -306,6 +306,11 @@ async function requestSavingThrow(token, dc, name = "Dart Wall", saveAbility = "
 
 async function playOnViewedScene(effect) {
   if (!canvas.ready || !effect || canvas.scene.id !== effect.sceneId) return;
+  if (effect.type === "poisonGas") {
+    try { await playGasCloud(effect); }
+    catch (error) { console.error("Trap Animator | Gas animation failed", error); }
+    return;
+  }
   const { origin, target, tokenId, wallSpread } = effect;
   const token = canvas.scene.tokens.get(tokenId);
   if (!token) return;
@@ -320,6 +325,79 @@ async function playOnViewedScene(effect) {
   playVolley(origin, target, canvas.dimensions.size, spread).catch((error) => {
     console.error("Trap Animator | Dart volley failed", error);
   });
+}
+
+async function playGasCloud({tileId, regionIds}) {
+  const tile = canvas.scene.tiles.get(tileId);
+  if (!tile) return;
+  const regions = regionIds.map(id => canvas.scene.regions.get(id)).filter(region => {
+    if (!region) return false;
+    const levels = Array.from(region.levels ?? []);
+    return !levels.length || levels.includes(canvas.level?.id);
+  });
+  if (!regions.length) return;
+  const {x, y} = tile.shape.center;
+  const mask = new PIXI.Graphics();
+  let radius = 0;
+  mask.beginFill(0xffffff);
+  for (const {triangulation:{indices, vertices}} of regions) {
+    for (let i = 0; i < vertices.length; i += 2) {
+      radius = Math.max(radius, Math.hypot(vertices[i] - x, vertices[i + 1] - y));
+    }
+    for (let i = 0; i < indices.length; i += 3) {
+      const a = 2 * indices[i], b = 2 * indices[i + 1], c = 2 * indices[i + 2];
+      mask.drawPolygon([vertices[a], vertices[a + 1], vertices[b], vertices[b + 1], vertices[c], vertices[c + 1]]);
+    }
+  }
+  mask.endFill();
+  if (!radius) {
+    mask.destroy();
+    return;
+  }
+
+  const image = document.createElement("canvas");
+  image.width = image.height = 128;
+  const context = image.getContext("2d");
+  const gradient = context.createRadialGradient(64, 64, 0, 64, 64, 64);
+  gradient.addColorStop(0, "rgba(185, 211, 106, 0.85)");
+  gradient.addColorStop(0.5, "rgba(119, 157, 60, 0.60)");
+  gradient.addColorStop(1, "rgba(96, 128, 54, 0)");
+  context.fillStyle = gradient;
+  context.fillRect(0, 0, 128, 128);
+  const texture = PIXI.Texture.from(image);
+  const effect = new PIXI.Container();
+  const cloud = new PIXI.Container();
+  effect.eventMode = "none";
+  cloud.position.set(x, y);
+  cloud.scale.set(0.04);
+  cloud.alpha = 0.2;
+  effect.addChild(mask, cloud);
+  cloud.mask = mask;
+  const {CanvasAnimation} = foundry.canvas.animation;
+
+  try {
+    for (let i = 0; i < 13; i++) {
+      const puff = new PIXI.Sprite(texture);
+      puff.anchor.set(0.5);
+      const angle = i * 2.39996;
+      const distance = radius * 0.62 * Math.sqrt(i / 12);
+      puff.position.set(Math.cos(angle) * distance, Math.sin(angle) * distance);
+      puff.width = puff.height = radius * (i === 0 ? 2 : 0.85);
+      cloud.addChild(puff);
+    }
+    canvas.primary.addChild(effect);
+    await CanvasAnimation.animate([
+      {parent:cloud.scale, attribute:"x", to:1},
+      {parent:cloud.scale, attribute:"y", to:1},
+      {parent:cloud, attribute:"alpha", to:0.85}
+    ], {duration:1200});
+    if (!cloud.destroyed) {
+      await CanvasAnimation.animate([{parent:cloud, attribute:"alpha", to:0}], {duration:1800});
+    }
+  } finally {
+    if (!effect.destroyed) effect.destroy({children:true});
+    texture.destroy(true);
+  }
 }
 
 async function playVolley(origin, target, gridSize, wallSpread) {
@@ -394,12 +472,16 @@ registerTrap("poisonGas", async ({tile, action}) => {
   const combat = gasCombat(tile.parent);
   if (gasIsActive(tile, combat, combat?.round)) return;
   const targets = new Set();
+  const regionIds = [];
   for (const region of tile.parent.regions) {
     const matchesTrap = [...region.behaviors].some(behavior =>
       !behavior.disabled && behavior.type === `${ID}.poisonGas`
       && behavior.system.areaRole !== "trigger"
       && [tile.id, tile.uuid].includes(behavior.system.tileId));
-    if (matchesTrap) for (const token of region.tokens) targets.add(token);
+    if (matchesTrap) {
+      regionIds.push(region.id);
+      for (const token of region.tokens) targets.add(token);
+    }
   }
   const settings = action.data;
   if (combat) {
@@ -407,6 +489,11 @@ registerTrap("poisonGas", async ({tile, action}) => {
       combatId:combat.id, startRound:combat.round,
       generation:tile.getFlag(ID, "disarmGeneration") ?? 0, settings
     });
+  }
+  if (regionIds.length) {
+    const effect = {type:"poisonGas", sceneId:tile.parent.id, tileId:tile.id, regionIds};
+    game.socket.emit(CHANNEL, effect);
+    void playOnViewedScene(effect);
   }
   for (const token of targets) await requestGasSave(token, settings);
 });
