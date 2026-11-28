@@ -1,3 +1,4 @@
+import { proposeTrap, registerTrap } from "./trap-management.mjs";
 import { FLOOR_PIT, openFloorPit, sceneDocumentById } from "./tile-snapshot.mjs";
 import "./trap-creation.mjs";
 import "./trap-markers.mjs";
@@ -21,6 +22,8 @@ Hooks.once("init", () => {
     static defineSchema() {
       return {
         tileId: tileField(),
+        requestSave: new BooleanField({ initial: true, label: "Request Dexterity save (D&D 5e)" }),
+        saveDC: new NumberField({ initial: DEFAULT_SAVE_DC, min: 1, integer: true, label: "Save DC" }),
         spikes: new BooleanField({
           initial: false, label: "Spiked pit", hint: "Reveal spikes when the pit opens."
         })
@@ -28,10 +31,10 @@ Hooks.once("init", () => {
     }
 
     static events = {
-      [TOKEN_MOVE_IN]: async function () {
+      [TOKEN_MOVE_IN]: async function ({data}) {
         if (!game.users.activeGM?.isSelf) return;
         const tile = sceneDocumentById(this.scene.tiles, this.tileId);
-        if (tile) await openFloorPit(tile, this.spikes);
+        if (tile) await proposeTrap({tile, tokens:[data.token], movement:data.movement, type:"pit", settings:{spikes:this.spikes,requestSave:this.requestSave,saveDC:this.saveDC}});
       }
     };
   }
@@ -56,10 +59,7 @@ Hooks.once("init", () => {
           ui.notifications.warn("Trap Animator could not find the Dart Wall's launch wall in this scene.");
           return;
         }
-        await triggerDartWall({
-          tile, tokens: [data.token], method: "enter",
-          action: { data: { wall: wall && { id: wall.uuid }, requestSave: this.requestSave, saveDC: this.saveDC } }
-        });
+        await proposeTrap({tile, tokens:[data.token], movement:data.movement, type:"dart", settings:{wall:wall && {id:wall.uuid},requestSave:this.requestSave,saveDC:this.saveDC}});
       }
     };
   }
@@ -75,11 +75,11 @@ Hooks.once("setupTileActions", (tiles) => {
     name: "Pit Trap",
     ctrls: [
       { id: "spikes", name: "Spiked pit", type: "checkbox", defvalue: false,
-        help: "Reveal spikes when the captured floor cover opens." }
+        help: "Reveal spikes when the captured floor cover opens." },
+      { id:"requestSave", name:"Request Dexterity save", type:"checkbox", defvalue:true },
+      { id:"saveDC", name:"Save DC", type:"number", min:1, step:1, defvalue:DEFAULT_SAVE_DC }
     ],
-    fn: async ({ tile, action }) => {
-      await openFloorPit(tile, action.data?.spikes ?? false);
-    },
+    fn: args => proposeTrap({...args,type:"pit",settings:args.action.data ?? {}}),
     content: async () => '<span class="action-style">Pit Trap</span>'
   });
   tiles.registerTileAction(ID, "dartWall", {
@@ -104,7 +104,7 @@ Hooks.once("setupTileActions", (tiles) => {
       { id: "saveDC", name: "Save DC", type: "number", min: 1, step: 1, defvalue: DEFAULT_SAVE_DC,
         conditional: () => game.system.id === "dnd5e" }
     ],
-    fn: triggerDartWall,
+    fn: args => proposeTrap({...args,type:"dart",settings:args.action.data ?? {}}),
     content: async () => '<span class="action-style">Dart Wall</span>'
   });
 });
@@ -131,14 +131,14 @@ Hooks.on("renderChatMessageHTML", (message, html) => {
       await actor.rollSavingThrow({ ability: "dex", target: dc });
     } catch (error) {
       console.error("Trap Animator | Saving throw failed", error);
-      ui.notifications.error("The dart wall saving throw could not be rolled.");
+      ui.notifications.error("The trap saving throw could not be rolled.");
     } finally {
       button.disabled = false;
     }
   });
 });
 
-async function triggerDartWall({ tile, tokens = [], action, method }) {
+async function triggerDartWall({ tile, tokens = [], action }) {
   const scene = tile.parent;
   const gridSize = scene.dimensions.size;
   const settings = action.data ?? {};
@@ -176,9 +176,7 @@ async function triggerDartWall({ tile, tokens = [], action, method }) {
   for (const token of new Set(tokens)) {
     if (!(token instanceof CONFIG.Token.documentClass) || token.parent !== scene) continue;
     const center = token.getCenterPoint();
-    const target = method === "enter"
-      ? { x: tileCenter.x, y: tileCenter.y, elevation: center.elevation }
-      : center;
+    const target = center;
     const effect = { sceneId: scene.id, tokenId: token.id, origin: launch, target, wallSpread };
     game.socket.emit(CHANNEL, effect);
     playOnViewedScene(effect);
@@ -199,7 +197,7 @@ function getSaveDC(value) {
   return Number.isSafeInteger(dc) && dc > 0 ? dc : DEFAULT_SAVE_DC;
 }
 
-async function requestDexteritySave(token, dc) {
+async function requestDexteritySave(token, dc, name = "Dart Wall") {
   const actor = token.actor;
   if (typeof actor?.rollSavingThrow !== "function" || !actor.system.abilities?.dex) return;
   const whisper = game.users
@@ -210,18 +208,22 @@ async function requestDexteritySave(token, dc) {
   const ChatMessage = CONFIG.ChatMessage.documentClass;
   await ChatMessage.create({
     speaker: ChatMessage.getSpeaker({ scene: token.parent, token, actor, alias: token.name }),
-    content: `<p><strong>Dart Wall</strong> &middot; Make a DC ${dc} Dexterity saving throw.</p>
+    content: `<p><strong>${name}</strong> &middot; Make a DC ${dc} Dexterity saving throw.</p>
       <button type="button" data-trap-animator-save>Roll Dexterity Save</button>`,
     whisper,
     flags: { [ID]: { saveToken: token.uuid, saveDC: dc } }
   });
 }
 
-function playOnViewedScene(effect) {
+async function playOnViewedScene(effect) {
   if (!canvas.ready || !effect || canvas.scene.id !== effect.sceneId) return;
   const { origin, target, tokenId, wallSpread } = effect;
   const token = canvas.scene.tokens.get(tokenId);
   if (!token) return;
+  const scene = canvas.scene;
+  const level = canvas.level;
+  await token.object?.movementAnimationPromise;
+  if (!canvas.ready || canvas.scene !== scene || canvas.level !== level) return;
   if (!game.user.isGM && (token.hidden || (!token.isOwner && !token.object?.isVisible))) return;
   if (![origin?.x, origin?.y, target?.x, target?.y, target?.elevation].every(Number.isFinite)) return;
 
@@ -279,3 +281,11 @@ async function playVolley(origin, target, gridSize, wallSpread) {
     }
   }));
 }
+
+registerTrap("dart", triggerDartWall);
+registerTrap("pit", async ({tile,tokens,action}) => {
+  if (!tile.getFlag(ID,"pitOpen")) await openFloorPit(tile, action.data.spikes ?? false);
+  if (game.system.id === "dnd5e" && (action.data.requestSave ?? true)) {
+    for (const token of tokens) await requestDexteritySave(token,getSaveDC(action.data.saveDC),action.data.spikes ? "Spiked Pit" : "Pit Trap");
+  }
+});
