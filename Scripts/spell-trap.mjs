@@ -20,12 +20,12 @@ export function spellTrapPayload(behavior) {
   return {...payload, ...privateData};
 }
 
-export function storePrivateSpell(spell, notes = "") {
+export function storePrivateSpell(spell, notes = "", casterId = "") {
   if (!game.user.isGM) throw new Error("Only a GM can store trap spells.");
   return CONFIG.JournalEntry.documentClass.create({
     name:"Trap Animator · Private Spell",
     ownership:{default:CONST.DOCUMENT_OWNERSHIP_LEVELS.NONE},
-    flags:{[ID]:{spellTrap:{spell,notes}}}
+    flags:{[ID]:{spellTrap:{spell,notes,casterId}}}
   });
 }
 
@@ -87,6 +87,9 @@ export function configureSpellTrap(existing = {}, {editing = false} = {}) {
   const options = Object.entries(areaTypes).map(([value,label]) =>
     `<option value="${value}" ${value === initial.shape ? "selected" : ""}>${label}</option>`).join("");
   const methods = [["motionSensor","Motion sensor"], ["pressurePlate","Pressure plate"], ["manual","Manual only"]];
+  const casters = [...game.actors].filter(actor => ["character","npc"].includes(actor.type))
+    .sort((a,b) => a.name.localeCompare(b.name))
+    .map(actor => `<option value="${escape(actor.id)}" ${actor.id === existing.casterId ? "selected" : ""}>${escape(actor.name)}</option>`).join("");
   return foundry.applications.api.DialogV2.wait({
     window:{title:editing ? "Edit Spell Trap" : "Choose Trap Spell"}, rejectClose:false,
     content:`<div class="trap-spell-drop" data-spell-drop tabindex="0">
@@ -97,6 +100,9 @@ export function configureSpellTrap(existing = {}, {editing = false} = {}) {
     <div data-spell-results></div>
     <div class="form-group"><label>Activation method</label><select name="method">${methods.map(([value,label]) =>
       `<option value="${value}" ${value === existing.activationMethod ? "selected" : ""}>${label}</option>`).join("")}</select></div>
+    <div class="form-group"><label for="trap-spell-caster">Automation caster</label><select id="trap-spell-caster" name="casterId">
+      <option value="">GM resolves manually</option>${casters}</select>
+      <p class="hint">Midi-QOL uses this actor’s spellcasting stats. It does not spend spell slots or resources.</p></div>
     <div class="form-group"><label>Effect area</label><select name="shape">${options}</select></div>
     <div class="form-group" data-spell-size><label>Size (scene units)</label><input name="size" type="number" min="0.01" step="any" required value="${escape(initial.size)}"></div>
     <div class="form-group" data-spell-width><label>Line width (scene units)</label><input name="width" type="number" min="0.01" step="any" required value="${escape(initial.width)}"></div>
@@ -185,9 +191,9 @@ export function configureSpellTrap(existing = {}, {editing = false} = {}) {
     buttons:[
       {action:"save", label:editing ? "Save Spell Trap" : "Continue", default:true, callback:(_event, button) => {
         if (!spell) throw new Error("Choose a spell first.");
-        const {method,shape,size,width,notes,reposition} = button.form.elements;
+        const {method,shape,size,width,notes,reposition,casterId} = button.form.elements;
         if (!button.form.reportValidity()) throw new Error("Enter valid area dimensions.");
-        return {spell, activationMethod:method.value, notes:notes.value.trim(), reposition:!!reposition?.checked,
+        return {spell, activationMethod:method.value, notes:notes.value.trim(), reposition:!!reposition?.checked, casterId:casterId.value,
           area:{shape:shape.value, size:Number(size.value), width:Number(width.value)}};
       }},
       ...(editing && spell ? [{action:"remove", label:"Remove Spell", callback:() => ({remove:true})}] : []),
@@ -221,20 +227,54 @@ export function spellAreaShape(area, origin, pointer, pixelsPerUnit) {
   return {type:"polygon",points:[x+dx,y+dy,endX+dx,endY+dy,endX-dx,endY-dy,x-dx,y-dy]};
 }
 
+async function runSpellAutomation(spell, casterId, targets) {
+  const midi = globalThis.MidiQOL;
+  const caster = casterId ? game.actors.get(casterId) : null;
+  if (game.system.id !== "dnd5e" || !game.modules.get("midi-qol")?.active
+    || typeof midi?.completeItemUse !== "function" || !caster) return;
+
+  const source = foundry.utils.deepClone(spell);
+  source._id = foundry.utils.randomID();
+  const item = new CONFIG.Item.documentClass(source,{parent:caster});
+  const activities = [...(item.system.activities ?? [])].filter(activity => activity.canUse);
+  if (!activities.length) return;
+  const workflow = await midi.completeItemUse(item,{
+    chooseActivity:activities.length > 1,
+    consume:false,
+    create:{measuredTemplate:false},
+    concentration:{begin:false},
+    midiOptions:{
+      targetUuids:targets.map(token => token.uuid),
+      ignoreUserTargets:true,
+      workflowOptions:{targetConfirmation:"none"}
+    }
+  },{configure:false},{create:true});
+  return workflow && !workflow.aborted && workflow.activity ? "complete" : "unconfirmed";
+}
+
 export async function postSpellTrap({tile,tokens,action}) {
   const behavior = await fromUuid(action.data.behaviorUuid);
-  const {spell,effectRegionId,notes} = spellTrapPayload(behavior);
+  const {spell,effectRegionId,notes,casterId} = spellTrapPayload(behavior);
   if (!behavior || behavior.disabled || behavior.scene !== tile.parent
     || ![tile.id,tile.uuid].includes(behavior.system.tileId)) return ui.notifications.warn("The spell trap configuration is no longer available.");
   if (!spell) return ui.notifications.warn("This trap has no spell attached.");
   const region = effectRegionId ? tile.parent.regions.get(effectRegionId) : null;
   if (effectRegionId && !region) return ui.notifications.warn("The spell trap’s effect region is missing.");
   const targets = [...(region?.tokens ?? tokens)].filter(token => token.actor);
+  let automation;
+  try { automation = await runSpellAutomation(spell,casterId,targets); }
+  catch (error) {
+    console.error("Trap Animator | Spell automation failed", error);
+    automation = "unconfirmed";
+  }
+  if (automation === "complete" && !notes) return;
   const description = spell.system?.description?.value ?? "";
   const content = await foundry.applications.ux.TextEditor.implementation.enrichHTML(description);
   const names = targets.map(token => escape(token.name)).join(", ") || "None";
   await CONFIG.ChatMessage.documentClass.create({
-    content:`<h3>${escape(spell.name)}</h3><p><strong>Targets:</strong> ${names}</p>${content}${notes ? `<p><strong>GM notes:</strong> ${escape(notes).replace(/\n/g,"<br>")}</p>` : ""}`,
+    content:`<h3>${escape(spell.name)}</h3><p><strong>Targets:</strong> ${names}</p>${automation === "unconfirmed"
+      ? "<p>Midi-QOL did not confirm completion. Check the workflow before applying the spell manually.</p>"
+      : automation === "complete" ? "<p>Midi-QOL completed the spell workflow.</p>" : ""}${automation === "complete" ? "" : content}${notes ? `<p><strong>GM notes:</strong> ${escape(notes).replace(/\n/g,"<br>")}</p>` : ""}`,
     whisper:game.users.filter(user => user.isGM).map(user => user.id)
   });
 }

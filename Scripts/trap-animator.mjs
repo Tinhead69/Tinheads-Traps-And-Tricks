@@ -253,6 +253,11 @@ Hooks.on("renderChatMessageHTML", (message, html) => {
   const dc = getSaveDC(message.getFlag(ID, "saveDC"));
   const button = html.querySelector("[data-trap-animator-save]");
   if (!tokenUuid || !button || game.system.id !== "dnd5e") return;
+  if (game.modules.get("midi-qol")?.active) {
+    button.disabled = true;
+    button.title = "Ask the GM to issue this save through Midi-QOL.";
+    return;
+  }
 
   button.addEventListener("click", async () => {
     button.disabled = true;
@@ -335,7 +340,12 @@ async function requestSavingThrow(token, dc, name = "Dart Wall", saveAbility = "
   const ability = getSaveAbility(saveAbility);
   const abilityName = SAVE_ABILITIES[ability];
   const actor = token.actor;
-  if (typeof actor?.rollSavingThrow !== "function" || !actor.system.abilities?.[ability]) return;
+  if (!actor?.system.abilities?.[ability]) return;
+  if (game.modules.get("midi-qol")?.active) {
+    await requestMidiSave(token, name, ability, dc);
+    return;
+  }
+  if (typeof actor.rollSavingThrow !== "function") return;
   const whisper = game.users
     .filter((user) => user.isGM || actor.testUserPermission(user, "OWNER"))
     .map((user) => user.id);
@@ -349,6 +359,39 @@ async function requestSavingThrow(token, dc, name = "Dart Wall", saveAbility = "
     whisper,
     flags: { [ID]: { saveToken: token.uuid, saveDC: dc, saveAbility: ability } }
   });
+}
+
+async function requestMidiSave(token, name, ability, dc) {
+  const midi = globalThis.MidiQOL;
+  if (typeof midi?.completeActivityUse !== "function") {
+    ui.notifications.warn("Trap Animator could not access Midi-QOL’s save workflow. Check the installed Midi-QOL version.");
+    return;
+  }
+  try {
+    const activityId = foundry.utils.randomID();
+    const item = new CONFIG.Item.documentClass({
+      _id:foundry.utils.randomID(), name, type:"feat",
+      system:{activities:{[activityId]:{
+        _id:activityId, name, type:"save",
+        target:{affects:{type:"creature",count:"1"}},
+        save:{ability:[ability],dc:{calculation:"",formula:String(dc)}}
+      }}}
+    },{parent:token.actor});
+    const activity = item.system.activities.get(activityId);
+    const workflow = await midi.completeActivityUse(activity,{
+      consume:false,
+      create:{measuredTemplate:false},
+      midiOptions:{
+        targetUuids:[token.uuid],
+        ignoreUserTargets:true,
+        workflowOptions:{targetConfirmation:"none",noOnUseMacro:true}
+      }
+    },{configure:false},{create:true});
+    if (!workflow || workflow.aborted) ui.notifications.warn(`Midi-QOL did not confirm the ${name} saving throw. Check the workflow before retrying.`);
+  } catch (error) {
+    console.error("Trap Animator | Midi-QOL saving throw failed", error);
+    ui.notifications.error(`Midi-QOL could not complete the ${name} saving throw. Check the workflow before retrying.`);
+  }
 }
 
 async function playOnViewedScene(effect) {

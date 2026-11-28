@@ -175,7 +175,7 @@ export async function createTrapDocuments(scene, bounds, type, level = null, set
         if (!settings.effectShape) throw new Error("Place the spell’s effect area.");
         effectRegion = await createSpellEffectRegion(scene, level, settings.effectShape);
       }
-      spellEntry = await storePrivateSpell(settings.spell,settings.notes);
+      spellEntry = await storePrivateSpell(settings.spell,settings.notes,settings.casterId);
       if (!spellEntry) throw new Error("Foundry could not store the private spell.");
       system = {tileId:tile.uuid, activationMethod,
         payload:{journalId:spellEntry.id, area:settings.area, effectRegionId:effectRegion?.id ?? ""}};
