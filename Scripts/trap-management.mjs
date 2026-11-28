@@ -123,7 +123,11 @@ async function manageTrap(tile) {
       const disarmed = !!tile.getFlag(ID,"disarmed");
       const shown = !!tile.getFlag(ID,"revealed");
       const actorIds = new Set([...tile.parent.tokens].filter(token => token.actor).map(token => token.actorId));
-      const actors = [...actorIds].map(id => game.actors.get(id)).filter(Boolean);
+      const actors = [...actorIds].map(id => game.actors.get(id)).filter(actor => {
+        if (!actor) return false;
+        const cr = actor.system?.details?.cr;
+        return cr == null || (typeof cr === "string" && cr.trim() === "");
+      });
       const actorOptions = actors.map(actor => `<label style="display:block"><input type="checkbox" name="affected" value="${escape(actor.id)}"> ${escape(actor.name)}</label>`).join("");
       const configs = configurations(tile);
       const gasNote = configs.some(config => config.type === "poisonGas")
