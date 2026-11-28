@@ -1,0 +1,46 @@
+.trap-animator-map-menu {
+  position: fixed;
+  z-index: 100000;
+  max-height: 80vh;
+  overflow-y: auto;
+  padding: 3px;
+  color: #f4ebe0;
+}
+
+.trap-animator-map-menu [role="group"] {
+  display: grid;
+  gap: 4px;
+}
+
+.trap-animator-map-menu [role="group"] + [role="group"] {
+  margin-top: 6px;
+}
+
+.trap-animator-map-menu button[role="menuitem"] {
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  min-height: 0;
+  padding: 0;
+  margin: 0;
+  background: #1b1817f2;
+  color: inherit;
+  border: 1px solid #725a3e;
+  border-radius: 6px;
+  box-shadow: 0 2px 5px #0009;
+}
+
+.trap-animator-map-menu button[role="menuitem"]:enabled:is(:hover, :focus-visible) {
+  background: #3a2c20;
+  border-color: #94724b;
+  outline: none;
+}
+
+.trap-animator-map-menu button[role="menuitem"]:disabled {
+  opacity: 0.45;
+}
+
+.trap-animator-map-menu button[role="menuitem"] i {
+  font-size: 15px;
+}

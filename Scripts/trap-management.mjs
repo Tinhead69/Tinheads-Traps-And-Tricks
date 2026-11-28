@@ -93,9 +93,9 @@ function configurations(tile) {
   const configs = [];
   for (const region of tile.parent.regions) for (const b of region.behaviors) {
     if (b.disabled || ![tile.id,tile.uuid].includes(b.system?.tileId)) continue;
-    if (b.type === `${ID}.floorPit`) configs.push({type:"pit",settings:{spikes:b.system.spikes,requestSave:b.system.requestSave,saveDC:b.system.saveDC,saveAbility:b.system.saveAbility}});
-    if (b.type === `${ID}.dartWall`) configs.push({type:"dart",settings:{wall:b.system.wallId ? {id:b.system.wallId.includes(".") ? b.system.wallId : tile.parent.walls.get(b.system.wallId)?.uuid} : null,requestSave:b.system.requestSave,saveDC:b.system.saveDC,saveAbility:b.system.saveAbility}});
-    if (b.type === `${ID}.poisonGas` && b.system.areaRole !== "cloud") configs.push({type:"poisonGas",settings:{requestSave:b.system.requestSave,saveDC:b.system.saveDC,saveAbility:b.system.saveAbility}});
+    if (b.type === `${ID}.floorPit`) configs.push({behavior:b,type:"pit",settings:{spikes:b.system.spikes,requestSave:b.system.requestSave,saveDC:b.system.saveDC,saveAbility:b.system.saveAbility}});
+    if (b.type === `${ID}.dartWall`) configs.push({behavior:b,type:"dart",settings:{wall:b.system.wallId ? {id:b.system.wallId.includes(".") ? b.system.wallId : tile.parent.walls.get(b.system.wallId)?.uuid} : null,requestSave:b.system.requestSave,saveDC:b.system.saveDC,saveAbility:b.system.saveAbility}});
+    if (b.type === `${ID}.poisonGas` && b.system.areaRole !== "cloud") configs.push({behavior:b,type:"poisonGas",settings:{requestSave:b.system.requestSave,saveDC:b.system.saveDC,saveAbility:b.system.saveAbility}});
   }
   for (const a of tile.getFlag("monks-active-tiles","actions") ?? []) {
     if (a.action === `${ID}.pitTrap`) configs.push({type:"pit",settings:a.data ?? {}});
@@ -103,6 +103,36 @@ function configurations(tile) {
   }
   return configs;
 }
+
+async function editTrap(tile) {
+  const targets = new Map();
+  for (const {behavior} of configurations(tile)) {
+    if (behavior) targets.set(behavior, behavior.name || behavior.region.name);
+    else targets.set(tile, "Tile actions");
+  }
+  if (!targets.size) return ui.notifications.warn("This tile has no trap settings to edit.");
+  const documents = [...targets.keys()];
+  let document = documents[0];
+  if (documents.length > 1) {
+    const options = [...targets.values()].map((label, index) => `<option value="${index}">${escape(label)}</option>`).join("");
+    const selected = await foundry.applications.api.DialogV2.wait({
+      window:{title:"Edit Trap"}, rejectClose:false,
+      content:`<div class="form-group"><label for="trap-config">Trap settings</label><select id="trap-config" name="target">${options}</select></div>`,
+      buttons:[
+        {action:"open", label:"Open Settings", callback:(_event, button) => Number(button.form.elements.target.value)},
+        {action:"cancel", label:"Cancel", callback:() => null}
+      ]
+    });
+    document = documents[selected];
+    if (!document) return;
+  }
+  const sheet = document === tile
+    ? tile.sheet
+    : new foundry.applications.sheets.RegionBehaviorConfig({document});
+  if (!sheet) return ui.notifications.warn("Foundry could not open the trap settings.");
+  await sheet.render(true);
+}
+
 Hooks.on("renderTileHUD", (hud,html) => {
   const tile = hud.document;
   if (!game.user.isGM || !tile || !configurations(tile).length || html.querySelector("[data-trap-manage]")) return;
@@ -134,8 +164,10 @@ async function manageTrap(tile) {
         ? "<p>Poison Gas uses the actor selection to request activation. The gas affects all tokens inside its region.</p>" : "";
       const choice = await foundry.applications.api.DialogV2.wait({window:{title:"Manage Trap"},
         content:`<p>${disarmed ? "Disarmed" : "Armed"}. ${shown ? "Shown to players" : "Hidden from players"}.</p><p>Choose actors for manual triggering.</p>${gasNote}${actorOptions}`,rejectClose:false,
-        buttons:[{action:"trigger",label:"Trigger Manually",callback:(event,button) => ({actorIds:new Set([...button.form.querySelectorAll('input[name="affected"]:checked')].map(input => input.value))})},{action:"toggle",label:disarmed?"Rearm":"Disarm"},{action:"reset",label:"Reset Trap"},{action:"reveal",label:shown?"Hide Trap":"Show Trap"},{action:"cancel",label:"Cancel"}]});
-      if (choice === "toggle") {
+        buttons:[{action:"trigger",label:"Trigger Manually",callback:(event,button) => ({actorIds:new Set([...button.form.querySelectorAll('input[name="affected"]:checked')].map(input => input.value))})},{action:"edit",label:"Edit Trap"},{action:"toggle",label:disarmed?"Rearm":"Disarm"},{action:"reset",label:"Reset Trap"},{action:"reveal",label:shown?"Hide Trap":"Show Trap"},{action:"cancel",label:"Cancel"}]});
+      if (choice === "edit") {
+        await editTrap(tile);
+      } else if (choice === "toggle") {
         if (disarmed && tile.getFlag(ID,"pitOpen")) await tile.setFlag(ID,"pitOpen",false);
         await tile.update({[`flags.${ID}.disarmed`]:!disarmed, ...(!disarmed ? {[`flags.${ID}.disarmGeneration`]:(tile.getFlag(ID,"disarmGeneration") ?? 0) + 1} : {})});
         ui.notifications.info(disarmed?"Trap rearmed.":"Trap disarmed.");
@@ -185,29 +217,65 @@ function mapContextMenu(event) {
   if (!traps.length) return;
   event.preventDefault(); event.stopPropagation();
   mapMenu=document.createElement("div");
+  mapMenu.className="trap-animator-map-menu";
   mapMenu.setAttribute("role","menu");
-  Object.assign(mapMenu.style,{position:"fixed",zIndex:"100000",background:"#202020",color:"white",padding:"8px",border:"1px solid #aa8844",borderRadius:"4px",maxHeight:"80vh",overflowY:"auto",minWidth:"180px"});
+  mapMenu.setAttribute("aria-label","Trap actions");
   const scene=canvas.scene; const level=canvas.level;
   for (const {tile,types} of traps) {
-    const label=document.createElement("div");label.textContent=tile.name || [...types].join(" / ");mapMenu.append(label);
-    for (const [text,action] of [["Reset Trap",()=>resetTrap(tile)],["Manage Trap",()=>manageTrap(tile)]]) {
-      const button=document.createElement("button");button.type="button";button.textContent=text;button.setAttribute("role","menuitem");
+    const group=document.createElement("div");
+    group.setAttribute("role","group");
+    const name=tile.name || [...types].join(" / ");
+    group.setAttribute("aria-label",name);
+    const actions=[
+      ["Manage Trap","sliders",()=>manageTrap(tile)],
+      ["Edit Trap","pen-to-square",()=>editTrap(tile)],
+      ["Reset Trap","rotate-left",()=>resetTrap(tile)]
+    ];
+    for (const [text,icon,action] of actions) {
+      const button=document.createElement("button");
+      button.type="button";
+      button.setAttribute("role","menuitem");
+      button.setAttribute("aria-label",text);
+      button.title=traps.length > 1 ? `${text} · ${name}` : text;
+      const glyph=document.createElement("i");
+      glyph.className=`fa-solid fa-${icon}`;
+      glyph.setAttribute("aria-hidden","true");
+      button.append(glyph);
       button.disabled=!game.users.activeGM?.isSelf;
       button.addEventListener("click",async () => {
         closeMapMenu();
         if (!canvas.ready || canvas.scene !== scene || canvas.level !== level || scene.tiles.get(tile.id) !== tile) return;
         try {await action();} catch(error) {console.error("Trap Animator | Map action failed",error);ui.notifications.error(error.message);}
       });
-      mapMenu.append(button);
+      group.append(button);
     }
+    mapMenu.append(group);
   }
   document.body.append(mapMenu);
-  mapMenu.style.left=`${Math.max(0,Math.min(event.clientX,window.innerWidth-mapMenu.offsetWidth))}px`;
-  mapMenu.style.top=`${Math.max(0,Math.min(event.clientY,window.innerHeight-mapMenu.offsetHeight))}px`;
+  const bounds = traps.map(({tile}) => tile.shape.bounds);
+  const centerY = traps[0].tile.shape.center.y;
+  const right = canvas.clientCoordinatesFromCanvas({x:Math.max(...bounds.map(rect => rect.right)), y:centerY});
+  const left = canvas.clientCoordinatesFromCanvas({x:Math.min(...bounds.map(rect => rect.left)), y:centerY});
+  const gap = 8;
+  const {offsetWidth:width, offsetHeight:height} = mapMenu;
+  const preferredX = right.x + gap + width <= window.innerWidth ? right.x + gap : left.x - gap - width;
+  mapMenu.style.left=`${Math.max(0,Math.min(preferredX,window.innerWidth-width))}px`;
+  mapMenu.style.top=`${Math.max(0,Math.min(right.y-height/2,window.innerHeight-height))}px`;
   menuAbort=new AbortController();
   document.addEventListener("pointerdown",e=>{if (!mapMenu?.contains(e.target)) closeMapMenu();},{capture:true,signal:menuAbort.signal});
-  document.addEventListener("keydown",e=>{if(e.key === "Escape") closeMapMenu();},{signal:menuAbort.signal});
-  mapMenu.querySelector("button")?.focus();
+  document.addEventListener("keydown",e=>{
+    if (e.key === "Escape") closeMapMenu();
+  },{signal:menuAbort.signal});
+  mapMenu.addEventListener("keydown",e=>{
+    if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
+    const items=[...mapMenu.querySelectorAll("button:enabled")];
+    if (!items.length) return;
+    e.preventDefault();
+    const index=items.indexOf(document.activeElement);
+    const offset=e.key === "ArrowDown" ? 1 : -1;
+    items[(index + offset + items.length) % items.length].focus();
+  });
+  mapMenu.querySelector("button:enabled")?.focus();
 }
 Hooks.on("canvasReady",()=>{
   mapView?.removeEventListener("contextmenu",mapContextMenu,true);
