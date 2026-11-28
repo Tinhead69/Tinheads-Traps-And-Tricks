@@ -1,13 +1,21 @@
 import { trapEntries } from "./trap-markers.mjs";
 import { requiresGroundContact } from "./trap-settings.mjs";
 import { createSpellEffectRegion, placeSpellArea } from "./trap-creation.mjs";
-import { configureSpellTrap } from "./spell-trap.mjs";
+import { configureSpellTrap, privateSpellEntry, spellTrapPayload, storePrivateSpell, updateSpellBehavior } from "./spell-trap.mjs";
 const ID = "trap-animator";
 const handlers = new Map();
 const movements = new Map();
 const busy = new Set();
+const issuedProposals = new Set();
 const escape = value => String(value ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 export const registerTrap = (type, handler) => handlers.set(type, handler);
+const isGMMessage = message => message.author?.isGM === true && issuedProposals.has(message.id);
+
+Hooks.on("createChatMessage", (message, _options, userId) => {
+  if (message.getFlag(ID,"proposal") && message.author?.id === userId && game.users.get(userId)?.isGM) {
+    issuedProposals.add(message.id);
+  }
+});
 
 export async function proposeTrap({tile, tokens = [], type, settings = {}, movement, manual = false}) {
   if (!game.users.activeGM?.isSelf || tile.getFlag(ID, "disarmed")) return;
@@ -25,7 +33,7 @@ export async function proposeTrap({tile, tokens = [], type, settings = {}, movem
     try {
       const existing = game.messages.find(m => {
         const p = m.getFlag(ID, "proposal");
-        return p?.key === key && p.state === "pending" && (p.generation ?? 0) === (tile.getFlag(ID,"disarmGeneration") ?? 0);
+        return isGMMessage(m) && p?.key === key && p.state === "pending" && (p.generation ?? 0) === (tile.getFlag(ID,"disarmGeneration") ?? 0);
       });
       if (existing) continue;
       const name = type === "spell" ? settings.spellName : type === "poisonGas" ? "Poison Gas" : type === "dart" ? "Dart Wall" : settings.spikes ? "Spiked Pit" : "Pit Trap";
@@ -50,7 +58,7 @@ function card(p, name) {
 }
 
 export async function resolveTrap(message, decision) {
-  if (!game.users.activeGM?.isSelf || busy.has(message.id)) return;
+  if (!game.users.activeGM?.isSelf || !isGMMessage(message) || busy.has(message.id)) return;
   const p = message.getFlag(ID, "proposal");
   if (!p || p.state !== "pending" || !["trigger","ignore"].includes(decision)) return;
   busy.add(message.id);
@@ -72,10 +80,13 @@ export async function resolveTrap(message, decision) {
         if ((tile.getFlag(ID,"disarmed") || (tile.getFlag(ID,"disarmGeneration") ?? 0) !== (p.generation ?? 0))) status = "Cancelled: trap disarmed";
         else {
           if (tile.parent.tiles.get(tile.id) !== tile || (sourceRequired && tile.parent.tokens.get(token.id) !== token)) throw new Error("The trap or token was removed.");
-          if (!handlers.has(p.type)) throw new Error("Unknown trap type.");
+          const candidates = configurations(tile).filter(config => config.type === p.type
+            && (!p.settings?.behaviorUuid || p.settings.behaviorUuid === config.behavior?.uuid));
+          if (candidates.length !== 1 || !handlers.has(p.type)) throw new Error("The trap configuration changed. Request a new confirmation.");
+          const [{settings}] = candidates;
           // Claim before effects so reloads or repeated clicks cannot repeat the volley.
           await message.update({[`flags.${ID}.proposal.state`]:"resolved", content:`<p><strong>${escape(p.name)}</strong> — ${escape(sourceName)}: Triggered.</p>`});
-          await handlers.get(p.type)?.({tile,tokens:token ? [token] : [],action:{data:p.settings}});
+          await handlers.get(p.type)?.({tile,tokens:token ? [token] : [],action:{data:settings}});
         }
       }
     }
@@ -88,7 +99,7 @@ export async function resolveTrap(message, decision) {
 Hooks.on("renderChatMessageHTML", (message, html) => {
   if (!message.getFlag(ID,"proposal")) return;
   for (const button of html.querySelectorAll("[data-trap-decision]")) {
-    button.disabled = !game.users.activeGM?.isSelf || message.getFlag(ID,"proposal").state !== "pending";
+    button.disabled = !isGMMessage(message) || !game.users.activeGM?.isSelf || message.getFlag(ID,"proposal").state !== "pending";
     button.addEventListener("click", async () => {
       for (const b of html.querySelectorAll("button")) b.disabled = true;
       try { await resolveTrap(message,button.dataset.trapDecision); }
@@ -96,17 +107,20 @@ Hooks.on("renderChatMessageHTML", (message, html) => {
     });
   }
 });
-Hooks.on("deleteChatMessage", message => movements.delete(message.id));
+Hooks.on("deleteChatMessage", message => {
+  movements.delete(message.id);
+  issuedProposals.delete(message.id);
+});
 
 function configurations(tile) {
   const configs = [];
   for (const region of tile.parent.regions) for (const b of region.behaviors) {
     if (b.disabled || ![tile.id,tile.uuid].includes(b.system?.tileId)) continue;
-    if (b.type === `${ID}.floorPit`) configs.push({behavior:b,type:"pit",settings:{spikes:b.system.spikes,requestSave:b.system.requestSave,saveDC:b.system.saveDC,saveAbility:b.system.saveAbility}});
-    if (b.type === `${ID}.dartWall`) configs.push({behavior:b,type:"dart",settings:{wall:b.system.wallId ? {id:b.system.wallId.includes(".") ? b.system.wallId : tile.parent.walls.get(b.system.wallId)?.uuid} : null,requestSave:b.system.requestSave,saveDC:b.system.saveDC,saveAbility:b.system.saveAbility}});
-    if (b.type === `${ID}.poisonGas` && b.system.areaRole !== "cloud") configs.push({behavior:b,type:"poisonGas",settings:{requestSave:b.system.requestSave,saveDC:b.system.saveDC,saveAbility:b.system.saveAbility}});
+    if (b.type === `${ID}.floorPit`) configs.push({behavior:b,type:"pit",settings:{behaviorUuid:b.uuid,spikes:b.system.spikes,requestSave:b.system.requestSave,saveDC:b.system.saveDC,saveAbility:b.system.saveAbility}});
+    if (b.type === `${ID}.dartWall`) configs.push({behavior:b,type:"dart",settings:{behaviorUuid:b.uuid,wall:b.system.wallId ? {id:b.system.wallId.includes(".") ? b.system.wallId : tile.parent.walls.get(b.system.wallId)?.uuid} : null,requestSave:b.system.requestSave,saveDC:b.system.saveDC,saveAbility:b.system.saveAbility}});
+    if (b.type === `${ID}.poisonGas` && b.system.areaRole !== "cloud") configs.push({behavior:b,type:"poisonGas",settings:{behaviorUuid:b.uuid,requestSave:b.system.requestSave,saveDC:b.system.saveDC,saveAbility:b.system.saveAbility}});
     if (b.type === `${ID}.spellTrap`) configs.push({behavior:b,type:"spell",settings:{
-      behaviorUuid:b.uuid, spellName:b.system.payload?.spell?.name, area:!!b.system.payload?.effectRegionId
+      behaviorUuid:b.uuid, spellName:spellTrapPayload(b).spell?.name, area:!!b.system.payload?.effectRegionId
     }});
   }
   for (const a of tile.getFlag("monks-active-tiles","actions") ?? []) {
@@ -148,16 +162,15 @@ async function editTrap(tile) {
 
 async function editSpellTrap(tile, behavior) {
   const scene = tile.parent;
-  const previous = behavior.system.payload;
+  const previous = spellTrapPayload(behavior);
   const choice = await configureSpellTrap({...previous, activationMethod:behavior.system.activationMethod},{editing:true});
   if (!choice || scene.tiles.get(tile.id) !== tile) return;
   const oldRegion = scene.regions.get(previous?.effectRegionId);
-  const save = (activationMethod, payload) => behavior.update({
-    system:{tileId:behavior.system.tileId, activationMethod, payload}
-  }, {diff:false, recursive:false});
+  const oldEntry = privateSpellEntry(previous.journalId);
   if (choice.remove) {
-    await save(behavior.system.activationMethod, {});
+    await updateSpellBehavior(behavior, behavior.system.activationMethod, {});
     if (oldRegion) await oldRegion.delete();
+    if (oldEntry) await oldEntry.delete();
     return;
   }
   const {spell,area,activationMethod,notes,reposition} = choice;
@@ -171,15 +184,20 @@ async function editSpellTrap(tile, behavior) {
     if (levels.length && !levels.includes(level?.id)) return ui.notifications.warn("View the trap’s level to place the effect area.");
     const shape = await placeSpellArea(area,scene);
     if (!shape || !canvas.ready || canvas.scene !== scene || (canvas.level ?? null) !== level) return;
-    region = await createSpellEffectRegion(scene,level,spell.name,shape);
+    region = await createSpellEffectRegion(scene,level,shape);
   }
+  let entry;
   try {
-    await save(activationMethod, {spell,area,notes,effectRegionId:region?.id ?? ""});
+    entry = await storePrivateSpell(spell,notes);
+    if (!entry) throw new Error("Foundry could not store the private spell.");
+    await updateSpellBehavior(behavior, activationMethod, {journalId:entry.id,area,effectRegionId:region?.id ?? ""});
   } catch (error) {
     if (region && region !== oldRegion) await region.delete();
+    if (entry) await entry.delete();
     throw error;
   }
   if (oldRegion && oldRegion !== region) await oldRegion.delete();
+  if (oldEntry) await oldEntry.delete();
 }
 
 Hooks.on("renderTileHUD", (hud,html) => {
@@ -262,7 +280,7 @@ export async function resetTrap(tile) {
   // Retire pending cards immediately, so reset really clears the encounter.
   for (const message of game.messages) {
     const p = message.getFlag(ID,"proposal");
-    if (p?.tile !== tile.uuid || p.state !== "pending") continue;
+    if (!isGMMessage(message) || p?.tile !== tile.uuid || p.state !== "pending") continue;
     movements.delete(message.id);
     await message.update({[`flags.${ID}.proposal.state`]:"resolved",content:`<p><strong>${escape(p.name)}</strong>: Cancelled by Reset Trap.</p>`});
   }

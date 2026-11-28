@@ -3,10 +3,9 @@ import { proposeTrap, registerTrap } from "./trap-management.mjs";
 import { FLOOR_PIT, openFloorPit, sceneDocumentById } from "./tile-snapshot.mjs";
 import "./trap-creation.mjs";
 import "./trap-markers.mjs";
-import { postSpellTrap } from "./spell-trap.mjs";
+import { migratePrivateSpells, postSpellTrap, spellTrapPayload } from "./spell-trap.mjs";
 
 const ID = "trap-animator";
-const CHANNEL = `module.${ID}`;
 const DART_TEXTURE = `modules/${ID}/art/dart.svg`;
 const DEFAULT_SAVE_DC = 15;
 const DART_WIDTH_PIXELS = 96;
@@ -43,7 +42,7 @@ Hooks.once("init", () => {
     const tile = sceneDocumentById(this.scene.tiles, this.tileId);
     if (!tile) return;
     await proposeTrap({tile,tokens:[token],movement,type:"pit",
-      settings:{spikes,requestSave,saveDC,saveAbility,activationMethod}});
+      settings:{behaviorUuid:this.parent.uuid,spikes,requestSave,saveDC,saveAbility,activationMethod}});
   }
 
   class FloorPit extends RegionBehaviorType {
@@ -88,7 +87,7 @@ Hooks.once("init", () => {
           ui.notifications.warn("Trap Animator could not find the Dart Wall's launch wall in this scene.");
           return;
         }
-        await proposeTrap({tile, tokens:[data.token], movement:data.movement, type:"dart", settings:{wall:wall && {id:wall.uuid},requestSave:this.requestSave,saveDC:this.saveDC,saveAbility:this.saveAbility,activationMethod:this.activationMethod}});
+        await proposeTrap({tile, tokens:[data.token], movement:data.movement, type:"dart", settings:{behaviorUuid:this.parent.uuid,wall:wall && {id:wall.uuid},requestSave:this.requestSave,saveDC:this.saveDC,saveAbility:this.saveAbility,activationMethod:this.activationMethod}});
       }
     };
   }
@@ -113,7 +112,7 @@ Hooks.once("init", () => {
         if (!tile || gasIsActive(tile, combat, combat?.round)) return;
         await proposeTrap({
           tile, tokens:[data.token], movement:data.movement, type:"poisonGas",
-          settings:{requestSave:this.requestSave,saveDC:this.saveDC,saveAbility:this.saveAbility,activationMethod:this.activationMethod}
+          settings:{behaviorUuid:this.parent.uuid,requestSave:this.requestSave,saveDC:this.saveDC,saveAbility:this.saveAbility,activationMethod:this.activationMethod}
         });
       },
       [TOKEN_TURN_END]: async function ({data}) {
@@ -127,12 +126,14 @@ Hooks.once("init", () => {
   }
 
   async function proposeSpell({data:{token,movement}}) {
-    if (!game.users.activeGM?.isSelf || this.activationMethod === "manual" || !this.payload?.spell) return;
+    if (!game.users.activeGM?.isSelf || this.activationMethod === "manual") return;
+    const {spell,effectRegionId} = spellTrapPayload(this.parent);
+    if (!spell) return;
     const tile = sceneDocumentById(this.scene.tiles, this.tileId);
     if (!tile) return;
     await proposeTrap({tile,tokens:[token],movement,type:"spell",settings:{
       activationMethod:this.activationMethod, behaviorUuid:this.parent.uuid,
-      spellName:this.payload.spell.name, area:!!this.payload.effectRegionId
+      spellName:spell.name, area:!!effectRegionId
     }});
   }
 
@@ -207,14 +208,32 @@ Hooks.once("setupTileActions", (tiles) => {
 });
 
 Hooks.once("ready", () => {
-  game.socket.on(CHANNEL, playOnViewedScene);
   if (game.users.activeGM?.isSelf) {
+    migratePrivateSpells().catch(error => {
+      console.error("Trap Animator | Could not migrate private spell data", error);
+      ui.notifications.error("Trap Animator could not move all spell data to GM-only journals.");
+    });
     constrainExistingGasRegions().catch(error => {
       console.error("Trap Animator | Could not constrain existing gas regions", error);
       ui.notifications.error("Trap Animator could not apply wall constraints to all existing gas regions.");
     });
   }
 });
+
+Hooks.on("updateTile", (tile, changes, _options, userId) => {
+  const effect = changes.flags?.[ID]?.animation;
+  if (!effect?.id || !game.users.get(userId)?.isGM) return;
+  void playOnViewedScene({...effect, sceneId:tile.parent.id,tileId:tile.id});
+});
+
+async function publishTrapAnimation(tile, effect) {
+  try {
+    await tile.setFlag(ID,"animation",{...effect,id:foundry.utils.randomID()});
+    await tile.unsetFlag(ID,"animation");
+  } catch (error) {
+    console.error("Trap Animator | Could not publish trap animation", error);
+  }
+}
 
 async function constrainExistingGasRegions() {
   for (const scene of game.scenes) {
@@ -294,8 +313,7 @@ async function triggerDartWall({ tile, tokens = [], action }) {
     const center = token.getCenterPoint();
     const target = center;
     const effect = { sceneId: scene.id, tokenId: token.id, origin: launch, target, wallSpread };
-    game.socket.emit(CHANNEL, effect);
-    playOnViewedScene(effect);
+    await publishTrapAnimation(tile, effect);
 
     if (game.system.id === "dnd5e" && (settings.requestSave ?? true)) {
       await requestSavingThrow(token, getSaveDC(settings.saveDC), "Dart Wall", settings.saveAbility);
@@ -521,8 +539,7 @@ registerTrap("poisonGas", async ({tile, action}) => {
   }
   if (regionIds.length) {
     const effect = {type:"poisonGas", sceneId:tile.parent.id, tileId:tile.id, regionIds};
-    game.socket.emit(CHANNEL, effect);
-    void playOnViewedScene(effect);
+    await publishTrapAnimation(tile, effect);
   }
   for (const token of targets) await requestGasSave(token, settings);
 });

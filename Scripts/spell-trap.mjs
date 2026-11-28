@@ -6,6 +6,51 @@ const areaForTemplate = {
   circle:"circle", sphere:"circle", radius:"circle", cylinder:"circle", emanation:"circle",
   cone:"cone", line:"line", ray:"line", cube:"square", square:"square"
 };
+const ID = "trap-animator";
+
+export function privateSpellEntry(id) {
+  if (!id || !game.user.isGM) return;
+  const entry = game.journal.get(id);
+  if (entry?.getFlag(ID,"spellTrap")) return entry;
+}
+
+export function spellTrapPayload(behavior) {
+  const payload = behavior?.system?.payload ?? {};
+  const privateData = privateSpellEntry(payload.journalId)?.getFlag(ID,"spellTrap");
+  return {...payload, ...privateData};
+}
+
+export function storePrivateSpell(spell, notes = "") {
+  if (!game.user.isGM) throw new Error("Only a GM can store trap spells.");
+  return CONFIG.JournalEntry.documentClass.create({
+    name:"Trap Animator · Private Spell",
+    ownership:{default:CONST.DOCUMENT_OWNERSHIP_LEVELS.NONE},
+    flags:{[ID]:{spellTrap:{spell,notes}}}
+  });
+}
+
+export function updateSpellBehavior(behavior, activationMethod, payload) {
+  return behavior.update({system:{tileId:behavior.system.tileId, activationMethod, payload}}, {diff:false, recursive:false});
+}
+
+export async function migratePrivateSpells() {
+  for (const scene of game.scenes) {
+    for (const region of scene.regions) {
+      for (const behavior of region.behaviors) {
+        if (behavior.type !== `${ID}.spellTrap`) continue;
+        const {spell,notes,journalId,...area} = behavior.system.payload ?? {};
+        if (!spell && notes === undefined) continue;
+        const entry = spell ? await storePrivateSpell(spell,notes) : null;
+        try {
+          await updateSpellBehavior(behavior, behavior.system.activationMethod, {...area, journalId:entry?.id ?? journalId ?? ""});
+        } catch (error) {
+          if (entry) await entry.delete();
+          throw error;
+        }
+      }
+    }
+  }
+}
 
 function defaultsForSpell(spell) {
   const target = spell.system?.target;
@@ -178,7 +223,7 @@ export function spellAreaShape(area, origin, pointer, pixelsPerUnit) {
 
 export async function postSpellTrap({tile,tokens,action}) {
   const behavior = await fromUuid(action.data.behaviorUuid);
-  const {spell,effectRegionId,notes} = behavior?.system?.payload ?? {};
+  const {spell,effectRegionId,notes} = spellTrapPayload(behavior);
   if (!behavior || behavior.disabled || behavior.scene !== tile.parent
     || ![tile.id,tile.uuid].includes(behavior.system.tileId)) return ui.notifications.warn("The spell trap configuration is no longer available.");
   if (!spell) return ui.notifications.warn("This trap has no spell attached.");
