@@ -1,4 +1,4 @@
-import { SAVE_ABILITIES, getSaveAbility } from "./trap-settings.mjs";
+import { ACTIVATION_METHODS, GAS_WALL_RESTRICTION, SAVE_ABILITIES, getSaveAbility, requiresGroundContact } from "./trap-settings.mjs";
 import { proposeTrap, registerTrap } from "./trap-management.mjs";
 import { FLOOR_PIT, openFloorPit, sceneDocumentById } from "./tile-snapshot.mjs";
 import "./trap-creation.mjs";
@@ -9,20 +9,46 @@ const CHANNEL = `module.${ID}`;
 const DART_TEXTURE = `modules/${ID}/art/dart.svg`;
 const DEFAULT_SAVE_DC = 15;
 const DART_WIDTH_PIXELS = 96;
+const GAS_DURATION_ROUNDS = 3;
 
 Hooks.once("init", () => {
   const { RegionBehaviorType } = foundry.data.regionBehaviors;
   const { BooleanField, NumberField, StringField } = foundry.data.fields;
-  const { TOKEN_MOVE_IN } = CONST.REGION_EVENTS;
+  const { TOKEN_MOVE_IN, TOKEN_MOVE_WITHIN, TOKEN_TURN_END } = CONST.REGION_EVENTS;
   const dartWall = `${ID}.dartWall`;
+  const poisonGas = `${ID}.poisonGas`;
   const tileField = () => new StringField({
     initial: "", label: "Trigger tile ID or UUID", hint: "Use the ID or UUID of a tile in this scene."
   });
+  const activationField = initial => new StringField({
+    initial, choices:ACTIVATION_METHODS, label:"Activation method",
+    hint:"Pressure plates require floor contact. Motion sensors detect movement at any elevation within the trigger region."
+  });
+  function onLanding(type, onEntry) {
+    return function (event) {
+      if (!game.users.activeGM?.isSelf || !requiresGroundContact(type, this.activationMethod)) return;
+      const tile = sceneDocumentById(this.scene.tiles, this.tileId);
+      const {token, movement} = event.data;
+      if (!tile || !movement?.origin || movement.origin.elevation === tile.elevation
+        || token.elevation !== tile.elevation) return;
+      return onEntry.call(this, event);
+    };
+  }
+
+  async function proposePit({data:{token, movement}}) {
+    if (!game.users.activeGM?.isSelf) return;
+    const {spikes, requestSave, saveDC, saveAbility, activationMethod} = this;
+    const tile = sceneDocumentById(this.scene.tiles, this.tileId);
+    if (!tile) return;
+    await proposeTrap({tile,tokens:[token],movement,type:"pit",
+      settings:{spikes,requestSave,saveDC,saveAbility,activationMethod}});
+  }
 
   class FloorPit extends RegionBehaviorType {
     static defineSchema() {
       return {
         tileId: tileField(),
+        activationMethod: activationField("pressurePlate"),
         requestSave: new BooleanField({ initial: true, label: "Request saving throw (D&D 5e)" }),
         saveAbility: new StringField({ initial:"dex", choices:SAVE_ABILITIES, label:"Saving throw ability" }),
         saveDC: new NumberField({ initial: DEFAULT_SAVE_DC, min: 1, integer: true, label: "Save DC" }),
@@ -33,11 +59,8 @@ Hooks.once("init", () => {
     }
 
     static events = {
-      [TOKEN_MOVE_IN]: async function ({data}) {
-        if (!game.users.activeGM?.isSelf) return;
-        const tile = sceneDocumentById(this.scene.tiles, this.tileId);
-        if (tile) await proposeTrap({tile, tokens:[data.token], movement:data.movement, type:"pit", settings:{spikes:this.spikes,requestSave:this.requestSave,saveDC:this.saveDC,saveAbility:this.saveAbility}});
-      }
+      [TOKEN_MOVE_IN]: proposePit,
+      [TOKEN_MOVE_WITHIN]: onLanding("pit", proposePit)
     };
   }
 
@@ -46,6 +69,7 @@ Hooks.once("init", () => {
       return {
         tileId: tileField(),
         wallId: new StringField({ initial: "", label: "Launch wall ID or UUID" }),
+        activationMethod: activationField("motionSensor"),
         requestSave: new BooleanField({ initial: true, label: "Request saving throw (D&D 5e)" }),
         saveAbility: new StringField({ initial:"dex", choices:SAVE_ABILITIES, label:"Saving throw ability" }),
         saveDC: new NumberField({ initial: DEFAULT_SAVE_DC, min: 1, integer: true, label: "Save DC" })
@@ -62,14 +86,50 @@ Hooks.once("init", () => {
           ui.notifications.warn("Trap Animator could not find the Dart Wall's launch wall in this scene.");
           return;
         }
-        await proposeTrap({tile, tokens:[data.token], movement:data.movement, type:"dart", settings:{wall:wall && {id:wall.uuid},requestSave:this.requestSave,saveDC:this.saveDC,saveAbility:this.saveAbility}});
+        await proposeTrap({tile, tokens:[data.token], movement:data.movement, type:"dart", settings:{wall:wall && {id:wall.uuid},requestSave:this.requestSave,saveDC:this.saveDC,saveAbility:this.saveAbility,activationMethod:this.activationMethod}});
       }
     };
   }
 
-  Object.assign(CONFIG.RegionBehavior.dataModels, { [FLOOR_PIT]: FloorPit, [dartWall]: DartWall });
-  Object.assign(CONFIG.RegionBehavior.typeLabels, { [FLOOR_PIT]: "Floor Pit", [dartWall]: "Dart Wall" });
-  Object.assign(CONFIG.RegionBehavior.typeIcons, { [FLOOR_PIT]: "fa-solid fa-square-caret-down", [dartWall]: "fa-solid fa-arrow-right" });
+  class PoisonGas extends RegionBehaviorType {
+    static defineSchema() {
+      return {
+        tileId: tileField(),
+        areaRole: new StringField({initial:"legacy", choices:{legacy:"Combined",trigger:"Trigger",cloud:"Cloud"},label:"Region role"}),
+        activationMethod: activationField("motionSensor"),
+        requestSave: new BooleanField({ initial: true, label: "Request saving throw (D&D 5e)" }),
+        saveAbility: new StringField({ initial:"con", choices:SAVE_ABILITIES, label:"Saving throw ability" }),
+        saveDC: new NumberField({ initial: DEFAULT_SAVE_DC, min: 1, integer: true, label: "Save DC" })
+      };
+    }
+
+    static events = {
+      [TOKEN_MOVE_IN]: async function ({data}) {
+        if (!game.users.activeGM?.isSelf || this.areaRole === "cloud") return;
+        const tile = sceneDocumentById(this.scene.tiles, this.tileId);
+        const combat = gasCombat(this.scene);
+        if (!tile || gasIsActive(tile, combat, combat?.round)) return;
+        await proposeTrap({
+          tile, tokens:[data.token], movement:data.movement, type:"poisonGas",
+          settings:{requestSave:this.requestSave,saveDC:this.saveDC,saveAbility:this.saveAbility,activationMethod:this.activationMethod}
+        });
+      },
+      [TOKEN_TURN_END]: async function ({data}) {
+        if (!game.users.activeGM?.isSelf || data.skipped || this.areaRole === "trigger") return;
+        const tile = sceneDocumentById(this.scene.tiles, this.tileId);
+        if (tile && gasIsActive(tile, data.combat, data.round)) {
+          await requestGasSave(data.token, tile.getFlag(ID, "gasCloud").settings);
+        }
+      }
+    };
+  }
+
+  DartWall.events[TOKEN_MOVE_WITHIN] = onLanding("dart", DartWall.events[TOKEN_MOVE_IN]);
+  PoisonGas.events[TOKEN_MOVE_WITHIN] = onLanding("poisonGas", PoisonGas.events[TOKEN_MOVE_IN]);
+
+  Object.assign(CONFIG.RegionBehavior.dataModels, { [FLOOR_PIT]: FloorPit, [dartWall]: DartWall, [poisonGas]: PoisonGas });
+  Object.assign(CONFIG.RegionBehavior.typeLabels, { [FLOOR_PIT]: "Floor Pit", [dartWall]: "Dart Wall", [poisonGas]: "Poison Gas" });
+  Object.assign(CONFIG.RegionBehavior.typeIcons, { [FLOOR_PIT]: "fa-solid fa-square-caret-down", [dartWall]: "fa-solid fa-arrow-right", [poisonGas]: "fa-solid fa-cloud" });
 });
 
 Hooks.once("setupTileActions", (tiles) => {
@@ -79,6 +139,7 @@ Hooks.once("setupTileActions", (tiles) => {
     ctrls: [
       { id: "spikes", name: "Spiked pit", type: "checkbox", defvalue: false,
         help: "Reveal spikes when the captured floor cover opens." },
+      { id:"activationMethod", name:"Activation method", type:"list", list:() => ACTIVATION_METHODS, defvalue:"pressurePlate" },
       { id:"requestSave", name:"Request saving throw", type:"checkbox", defvalue:true },
       { id:"saveAbility", name:"Saving throw ability", type:"list", list:() => SAVE_ABILITIES, defvalue:"dex" },
       { id:"saveDC", name:"Save DC", type:"number", min:1, step:1, defvalue:DEFAULT_SAVE_DC }
@@ -103,6 +164,7 @@ Hooks.once("setupTileActions", (tiles) => {
       { id: "originX", name: "Launch X", type: "number", defvalue: "",
         help: "Used when no wall is selected. Leave both coordinates blank to fire from the midpoint of the tile’s left edge." },
       { id: "originY", name: "Launch Y", type: "number", defvalue: "" },
+      { id:"activationMethod", name:"Activation method", type:"list", list:() => ACTIVATION_METHODS, defvalue:"motionSensor" },
       { id: "requestSave", name: "Request saving throw", type: "checkbox", defvalue: true,
         conditional: () => game.system.id === "dnd5e" },
       { id:"saveAbility", name:"Saving throw ability", type:"list", list:() => SAVE_ABILITIES, defvalue:"dex",
@@ -117,7 +179,26 @@ Hooks.once("setupTileActions", (tiles) => {
 
 Hooks.once("ready", () => {
   game.socket.on(CHANNEL, playOnViewedScene);
+  if (game.users.activeGM?.isSelf) {
+    constrainExistingGasRegions().catch(error => {
+      console.error("Trap Animator | Could not constrain existing gas regions", error);
+      ui.notifications.error("Trap Animator could not apply wall constraints to all existing gas regions.");
+    });
+  }
 });
+
+async function constrainExistingGasRegions() {
+  for (const scene of game.scenes) {
+    const updates = [];
+    for (const region of scene.regions) {
+      if (region.restriction?.enabled && region.restriction.type === GAS_WALL_RESTRICTION.type) continue;
+      const isGasArea = [...region.behaviors].some(behavior =>
+        behavior.type === `${ID}.poisonGas` && behavior.system.areaRole !== "trigger");
+      if (isGasArea) updates.push({_id:region.id, restriction:{...GAS_WALL_RESTRICTION}});
+    }
+    if (updates.length) await scene.updateEmbeddedDocuments("Region", updates);
+  }
+}
 
 Hooks.on("renderChatMessageHTML", (message, html) => {
   const tokenUuid = message.getFlag(ID, "saveToken");
@@ -289,6 +370,46 @@ async function playVolley(origin, target, gridSize, wallSpread) {
     }
   }));
 }
+
+function gasCombat(scene) {
+  const combat = game.combat;
+  return combat?.started && (!combat.scene || combat.scene.id === scene.id) ? combat : undefined;
+}
+
+function gasIsActive(tile, combat, round) {
+  const cloud = tile.getFlag(ID, "gasCloud");
+  return !!combat && !!cloud && !tile.getFlag(ID, "disarmed")
+    && cloud.generation === (tile.getFlag(ID, "disarmGeneration") ?? 0)
+    && cloud.combatId === combat.id && round >= cloud.startRound
+    && round < cloud.startRound + GAS_DURATION_ROUNDS;
+}
+
+async function requestGasSave(token, settings) {
+  if (game.system.id === "dnd5e" && (settings.requestSave ?? true)) {
+    await requestSavingThrow(token, getSaveDC(settings.saveDC), "Poison Gas", settings.saveAbility ?? "con");
+  }
+}
+
+registerTrap("poisonGas", async ({tile, action}) => {
+  const combat = gasCombat(tile.parent);
+  if (gasIsActive(tile, combat, combat?.round)) return;
+  const targets = new Set();
+  for (const region of tile.parent.regions) {
+    const matchesTrap = [...region.behaviors].some(behavior =>
+      !behavior.disabled && behavior.type === `${ID}.poisonGas`
+      && behavior.system.areaRole !== "trigger"
+      && [tile.id, tile.uuid].includes(behavior.system.tileId));
+    if (matchesTrap) for (const token of region.tokens) targets.add(token);
+  }
+  const settings = action.data;
+  if (combat) {
+    await tile.setFlag(ID, "gasCloud", {
+      combatId:combat.id, startRound:combat.round,
+      generation:tile.getFlag(ID, "disarmGeneration") ?? 0, settings
+    });
+  }
+  for (const token of targets) await requestGasSave(token, settings);
+});
 
 registerTrap("dart", triggerDartWall);
 registerTrap("pit", async ({tile,tokens,action}) => {

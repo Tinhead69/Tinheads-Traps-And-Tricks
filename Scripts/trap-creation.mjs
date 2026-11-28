@@ -1,4 +1,4 @@
-import { SAVE_ABILITIES, creationSettings } from "./trap-settings.mjs";
+import { ACTIVATION_METHODS, GAS_WALL_RESTRICTION, SAVE_ABILITIES, creationSettings } from "./trap-settings.mjs";
 import { FLOOR_PIT, saveSnapshot } from "./tile-snapshot.mjs";
 
 const ID = "trap-animator";
@@ -98,16 +98,31 @@ export function drawTrapArea() {
   });
 }
 
+const trapTypes = {
+  pit: { name: "Pit Trap", behavior: FLOOR_PIT, description: "Avoid falling into the pit." },
+  spikedPit: { name: "Spiked Pit", behavior: FLOOR_PIT, description: "Avoid falling into the spiked pit." },
+  dart: { name: "Dart Wall", behavior: `${ID}.dartWall`, description: "Avoid the dart volley." },
+  poisonGas: { name: "Poison Gas", behavior: `${ID}.poisonGas`, description: "Draw the area that triggers the trap. The gas spreads from its center to the specified radius." }
+};
+
 export async function createTrapDocuments(scene, bounds, type, level = null, settings = {}) {
-  const save = creationSettings(settings);
   if (!game.user.isGM) throw new Error("Only the GM can create traps.");
-  if (!["pit", "spikedPit", "dart"].includes(type)) throw new Error("Choose a trap type.");
+  if (!Object.hasOwn(trapTypes, type)) throw new Error("Choose a trap type.");
+  const {name, behavior} = trapTypes[type];
+  const activationMethod = settings.activationMethod ?? (behavior === FLOOR_PIT ? "pressurePlate" : "motionSensor");
+  if (!Object.hasOwn(ACTIVATION_METHODS, activationMethod)) throw new Error("Choose an activation method.");
+  const save = creationSettings({saveAbility: type === "poisonGas" ? "con" : "dex", ...settings});
+  let cloudRadius;
+  if (type === "poisonGas") {
+    cloudRadius = Number(settings.gasRadius ?? 10) * scene.dimensions.size / scene.grid.distance;
+    if (!Number.isFinite(cloudRadius) || cloudRadius <= 0) throw new Error("Enter a positive gas radius in scene distance units.");
+  }
   if (![bounds.x, bounds.y, bounds.width, bounds.height].every(Number.isFinite) || bounds.width <= 0 || bounds.height <= 0) {
     throw new Error("Draw a trap with a positive width and height.");
   }
-  const name = type === "dart" ? "Dart Wall" : type === "spikedPit" ? "Spiked Pit" : "Pit Trap";
   let tile;
   let region;
+  let cloudRegion;
   try {
     [tile] = await scene.createEmbeddedDocuments("Tile", [{
       name, x: bounds.x + bounds.width / 2, y: bounds.y + bounds.height / 2,
@@ -116,7 +131,7 @@ export async function createTrapDocuments(scene, bounds, type, level = null, set
       texture: { src: `modules/${ID}/art/transparent.svg`, fit: "fill" }
     }]);
     if (!tile) throw new Error("Foundry could not create the trap tile.");
-    if (type !== "dart") {
+    if (behavior === FLOOR_PIT) {
       if (!tile.object) throw new Error("Foundry could not display the new trap tile.");
       await tile.object.draw();
       await saveSnapshot(tile.object, tile);
@@ -130,15 +145,29 @@ export async function createTrapDocuments(scene, bounds, type, level = null, set
       levels: level ? [level.id] : [],
       behaviors: [{
         name,
-        type: type === "dart" ? `${ID}.dartWall` : FLOOR_PIT,
+        type: behavior,
         system: type === "dart"
-          ? { tileId: tile.uuid, wallId: "", ...save }
-          : { tileId: tile.uuid, spikes: type === "spikedPit", ...save }
+          ? { tileId: tile.uuid, wallId: "", activationMethod, ...save }
+          : behavior === FLOOR_PIT
+            ? { tileId: tile.uuid, spikes: type === "spikedPit", activationMethod, ...save }
+            : { tileId: tile.uuid, areaRole: "trigger", activationMethod, ...save }
       }]
     }]);
     if (!region) throw new Error("Foundry could not create the trap region.");
+    if (type === "poisonGas") {
+      const {x, y} = tile.shape.center;
+      [cloudRegion] = await scene.createEmbeddedDocuments("Region", [{
+        name: "Poison Gas Cloud",
+        restriction: {...GAS_WALL_RESTRICTION},
+        shapes: [{type:"circle", x, y, radius:cloudRadius, gridBased:false}],
+        levels: level ? [level.id] : [],
+        behaviors: [{name:"Poison Gas Cloud", type:behavior, system:{tileId:tile.uuid, areaRole:"cloud", ...save}}]
+      }]);
+      if (!cloudRegion) throw new Error("Foundry could not create the gas cloud region.");
+    }
     return { tile, region };
   } catch (error) {
+    if (cloudRegion) await cloudRegion.delete();
     if (region) await region.delete();
     if (tile) await tile.delete();
     throw error;
@@ -147,22 +176,30 @@ export async function createTrapDocuments(scene, bounds, type, level = null, set
 
 export function configureTrap() {
   const abilities = Object.entries(SAVE_ABILITIES).map(([key,label]) => `<option value="${key}" ${key === "dex" ? "selected" : ""}>${label}</option>`).join("");
+  const types = Object.entries(trapTypes).map(([key, trap]) => `<option value="${key}">${trap.name}</option>`).join("");
+  const methods = Object.entries(ACTIVATION_METHODS).map(([key,label]) => `<option value="${key}">${label}</option>`).join("");
   return foundry.applications.api.DialogV2.wait({
     window:{title:"Create Trap"}, rejectClose:false,
     content:`<div class="form-group"><label>Trap type</label><select name="trapType" required>
-      <option value="">Choose a trap…</option><option value="pit">Pit Trap</option>
-      <option value="spikedPit">Spiked Pit</option><option value="dart">Dart Wall</option></select></div>
-      <fieldset data-trap-settings hidden disabled style="display:none"><legend>Saving throw</legend>
+      <option value="">Choose a trap…</option>${types}</select></div>
+      <fieldset data-trap-settings hidden disabled style="display:none">
         <p data-trap-description></p>
+        <div class="form-group"><label>Activation method</label><select name="activationMethod">${methods}</select></div>
         <div class="form-group"><label>Request saving throw</label><input name="requestSave" type="checkbox" checked></div>
         <div class="form-group"><label>Ability</label><select name="saveAbility">${abilities}</select></div>
         <div class="form-group"><label>Save DC</label><input name="saveDC" type="number" value="15" min="1" step="1" required></div>
-      </fieldset><p>Choose your settings, then click Draw Trap Area and drag on the map. Escape cancels placement.</p>`,
+      </fieldset>
+      <div class="form-group" data-gas-radius hidden style="display:none">
+        <label>Gas radius (scene distance units)</label><input name="gasRadius" type="number" value="10" min="0" step="any" required disabled>
+      </div><p>Choose your settings, then click Draw Trap Area and drag on the map. Escape cancels placement.</p>`,
     render:(event,dialog) => bindTrapConfiguration(dialog.element),
     buttons:[{action:"create",label:"Draw Trap Area",default:true,callback:(event,button) => {
       const form = button.form;
       if (!form.reportValidity()) throw new Error("Choose a trap and enter a valid save DC.");
-      return {type:form.elements.trapType.value,...creationSettings({
+      const type = form.elements.trapType.value;
+      const gasRadius = form.elements.gasRadius.valueAsNumber;
+      if (type === "poisonGas" && !(gasRadius > 0)) throw new Error("Enter a positive gas radius.");
+      return {type, gasRadius, activationMethod:form.elements.activationMethod.value,...creationSettings({
         requestSave:form.elements.requestSave.checked,
         saveAbility:form.elements.saveAbility.value,saveDC:form.elements.saveDC.value
       })};
@@ -177,14 +214,24 @@ export function bindTrapConfiguration(element) {
   const dc = element.querySelector('[name="saveDC"]');
   const description = element.querySelector('[data-trap-description]');
   const draw = element.querySelector('[data-action="create"]');
+  const radiusField = element.querySelector('[data-gas-radius]');
+  const radiusInput = element.querySelector('[name="gasRadius"]');
+  const method = element.querySelector('[name="activationMethod"]');
   const update = () => {
-    const chosen = ["pit","spikedPit","dart"].includes(type.value);
+    const chosen = Object.hasOwn(trapTypes, type.value);
     fieldset.hidden = !chosen; fieldset.disabled = !chosen; fieldset.style.display = chosen ? "" : "none";
     ability.disabled = dc.disabled = !request.checked;
-    description.textContent = type.value === "dart" ? "Avoid the dart volley." : type.value === "spikedPit" ? "Avoid falling into the spiked pit." : "Avoid falling into the pit.";
+    description.textContent = chosen ? trapTypes[type.value].description : "";
+    const gas = type.value === "poisonGas";
+    radiusField.hidden = radiusInput.disabled = !gas;
+    radiusField.style.display = gas ? "" : "none";
     if (draw) draw.disabled = !chosen;
   };
-  type.addEventListener("change",update);
+  type.addEventListener("change", () => {
+    ability.value = type.value === "poisonGas" ? "con" : "dex";
+    method.value = Object.hasOwn(trapTypes, type.value) && trapTypes[type.value].behavior === FLOOR_PIT ? "pressurePlate" : "motionSensor";
+    update();
+  });
   request.addEventListener("change",update);
   update();
 }

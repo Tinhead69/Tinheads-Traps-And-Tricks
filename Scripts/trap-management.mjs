@@ -1,4 +1,5 @@
 import { trapEntries } from "./trap-markers.mjs";
+import { requiresGroundContact } from "./trap-settings.mjs";
 const ID = "trap-animator";
 const handlers = new Map();
 const movements = new Map();
@@ -6,12 +7,13 @@ const busy = new Set();
 const escape = value => String(value ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 export const registerTrap = (type, handler) => handlers.set(type, handler);
 
-export async function proposeTrap({tile, tokens = [], type, settings = {}, movement}) {
+export async function proposeTrap({tile, tokens = [], type, settings = {}, movement, manual = false}) {
   if (!game.users.activeGM?.isSelf || tile.getFlag(ID, "disarmed")) return;
   if (type === "pit" && tile.getFlag(ID, "pitOpen")) return;
   for (const token of new Set(tokens)) {
     if (token.parent !== tile.parent) continue;
-    const key = `${tile.uuid}:${token.uuid}:${type}`;
+    if (!manual && requiresGroundContact(type, settings.activationMethod) && token.elevation !== tile.elevation) continue;
+    const key = type === "poisonGas" ? `${tile.uuid}:${type}` : `${tile.uuid}:${token.uuid}:${type}`;
     if (busy.has(key)) continue;
     busy.add(key);
     try {
@@ -20,7 +22,7 @@ export async function proposeTrap({tile, tokens = [], type, settings = {}, movem
         return p?.key === key && p.state === "pending" && (p.generation ?? 0) === (tile.getFlag(ID,"disarmGeneration") ?? 0);
       });
       if (existing) continue;
-      const name = type === "dart" ? "Dart Wall" : settings.spikes ? "Spiked Pit" : "Pit Trap";
+      const name = type === "poisonGas" ? "Poison Gas" : type === "dart" ? "Dart Wall" : settings.spikes ? "Spiked Pit" : "Pit Trap";
       const proposal = {key, tile:tile.uuid, token:token.uuid, type, settings, name, generation:tile.getFlag(ID,"disarmGeneration") ?? 0, state:"pending"};
       const message = await CONFIG.ChatMessage.documentClass.create({
         content: card(proposal, token.name),
@@ -32,7 +34,10 @@ export async function proposeTrap({tile, tokens = [], type, settings = {}, movem
   }
 }
 function card(p, name) {
-  return `<p><strong>${escape(p.name)}</strong> — ${escape(name)}</p><p>Entered or crossed the trap area. The GM decides when to resolve it.</p>
+  const description = p.type === "poisonGas"
+    ? "Triggering releases gas into the entire region. Every token inside can be affected."
+    : "Entered or crossed the trap area. The GM decides when to resolve it.";
+  return `<p><strong>${escape(p.name)}</strong> — ${escape(name)}</p><p>${description}</p>
     <button type="button" data-trap-decision="trigger">Trigger Trap</button>
     <button type="button" data-trap-decision="ignore">Ignore</button>`;
 }
@@ -90,6 +95,7 @@ function configurations(tile) {
     if (b.disabled || ![tile.id,tile.uuid].includes(b.system?.tileId)) continue;
     if (b.type === `${ID}.floorPit`) configs.push({type:"pit",settings:{spikes:b.system.spikes,requestSave:b.system.requestSave,saveDC:b.system.saveDC,saveAbility:b.system.saveAbility}});
     if (b.type === `${ID}.dartWall`) configs.push({type:"dart",settings:{wall:b.system.wallId ? {id:b.system.wallId.includes(".") ? b.system.wallId : tile.parent.walls.get(b.system.wallId)?.uuid} : null,requestSave:b.system.requestSave,saveDC:b.system.saveDC,saveAbility:b.system.saveAbility}});
+    if (b.type === `${ID}.poisonGas` && b.system.areaRole !== "cloud") configs.push({type:"poisonGas",settings:{requestSave:b.system.requestSave,saveDC:b.system.saveDC,saveAbility:b.system.saveAbility}});
   }
   for (const a of tile.getFlag("monks-active-tiles","actions") ?? []) {
     if (a.action === `${ID}.pitTrap`) configs.push({type:"pit",settings:a.data ?? {}});
@@ -116,10 +122,15 @@ async function manageTrap(tile) {
       if (!game.users.activeGM?.isSelf) return ui.notifications.warn("The active GM manages traps.");
       const disarmed = !!tile.getFlag(ID,"disarmed");
       const shown = !!tile.getFlag(ID,"revealed");
-      const tokenOptions = [...tile.parent.tokens].filter(t => t.actor).map(t => `<label style="display:block"><input type="checkbox" name="affected" value="${escape(t.id)}"> ${escape(t.name)}</label>`).join("");
+      const actorIds = new Set([...tile.parent.tokens].filter(token => token.actor).map(token => token.actorId));
+      const actors = [...actorIds].map(id => game.actors.get(id)).filter(Boolean);
+      const actorOptions = actors.map(actor => `<label style="display:block"><input type="checkbox" name="affected" value="${escape(actor.id)}"> ${escape(actor.name)}</label>`).join("");
+      const configs = configurations(tile);
+      const gasNote = configs.some(config => config.type === "poisonGas")
+        ? "<p>Poison Gas uses the actor selection to request activation. The gas affects all tokens inside its region.</p>" : "";
       const choice = await foundry.applications.api.DialogV2.wait({window:{title:"Manage Trap"},
-        content:`<p>${disarmed ? "Disarmed" : "Armed"}. ${shown ? "Shown to players" : "Hidden from players"}.</p><p>Choose affected tokens for manual triggering. Each receives a GM confirmation card.</p>${tokenOptions}`,rejectClose:false,
-        buttons:[{action:"trigger",label:"Trigger Manually",callback:(event,button) => ({tokens:[...button.form.querySelectorAll('input[name="affected"]:checked')].map(input => input.value)})},{action:"toggle",label:disarmed?"Rearm":"Disarm"},{action:"reset",label:"Reset Trap"},{action:"reveal",label:shown?"Hide Trap":"Show Trap"},{action:"cancel",label:"Cancel"}]});
+        content:`<p>${disarmed ? "Disarmed" : "Armed"}. ${shown ? "Shown to players" : "Hidden from players"}.</p><p>Choose actors for manual triggering.</p>${gasNote}${actorOptions}`,rejectClose:false,
+        buttons:[{action:"trigger",label:"Trigger Manually",callback:(event,button) => ({actorIds:new Set([...button.form.querySelectorAll('input[name="affected"]:checked')].map(input => input.value))})},{action:"toggle",label:disarmed?"Rearm":"Disarm"},{action:"reset",label:"Reset Trap"},{action:"reveal",label:shown?"Hide Trap":"Show Trap"},{action:"cancel",label:"Cancel"}]});
       if (choice === "toggle") {
         if (disarmed && tile.getFlag(ID,"pitOpen")) await tile.setFlag(ID,"pitOpen",false);
         await tile.update({[`flags.${ID}.disarmed`]:!disarmed, ...(!disarmed ? {[`flags.${ID}.disarmGeneration`]:(tile.getFlag(ID,"disarmGeneration") ?? 0) + 1} : {})});
@@ -129,11 +140,12 @@ async function manageTrap(tile) {
       } else if (choice === "reveal") {
         await tile.setFlag(ID,"revealed",!shown);
         ui.notifications.info(shown?"Trap hidden from players.":"Trap shown to players.");
-      } else if (choice?.tokens) {
+      } else if (choice?.actorIds) {
         if (tile.getFlag(ID,"disarmed")) return ui.notifications.warn("Rearm the trap before triggering it.");
-        const tokens = choice.tokens.map(id => tile.parent.tokens.get(id)).filter(Boolean);
-        if (!tokens.length) return ui.notifications.warn("Choose at least one affected token.");
-        for (const config of configurations(tile)) await proposeTrap({tile,tokens,...config});
+        if (!choice.actorIds.size) return ui.notifications.warn("Choose at least one affected actor.");
+        const tokens = [...tile.parent.tokens].filter(token => token.actor && choice.actorIds.has(token.actorId));
+        if (!tokens.length) return ui.notifications.warn("The selected actors have no tokens on this scene.");
+        for (const config of configurations(tile)) await proposeTrap({tile,tokens,...config,manual:true});
       }
     } catch(error) { console.error("Trap Animator | Manage trap failed",error); ui.notifications.error(error.message); }
 }

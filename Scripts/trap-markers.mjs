@@ -30,6 +30,7 @@ export function trapEntries(scene, level) {
       const tile = sceneDocumentById(scene.tiles, behavior.system?.tileId);
       if (behavior.type === FLOOR_PIT) add(tile, behavior.system.spikes ? "Spiked Pit" : "Pit Trap");
       if (behavior.type === `${ID}.dartWall`) add(tile, "Dart Wall");
+      if (behavior.type === `${ID}.poisonGas`) add(tile, "Poison Gas");
     }
   }
   for (const tile of scene.tiles) {
