@@ -88,8 +88,8 @@ function configurations(tile) {
   const configs = [];
   for (const region of tile.parent.regions) for (const b of region.behaviors) {
     if (b.disabled || ![tile.id,tile.uuid].includes(b.system?.tileId)) continue;
-    if (b.type === `${ID}.floorPit`) configs.push({type:"pit",settings:{spikes:b.system.spikes,requestSave:b.system.requestSave,saveDC:b.system.saveDC}});
-    if (b.type === `${ID}.dartWall`) configs.push({type:"dart",settings:{wall:b.system.wallId ? {id:b.system.wallId.includes(".") ? b.system.wallId : tile.parent.walls.get(b.system.wallId)?.uuid} : null,requestSave:b.system.requestSave,saveDC:b.system.saveDC}});
+    if (b.type === `${ID}.floorPit`) configs.push({type:"pit",settings:{spikes:b.system.spikes,requestSave:b.system.requestSave,saveDC:b.system.saveDC,saveAbility:b.system.saveAbility}});
+    if (b.type === `${ID}.dartWall`) configs.push({type:"dart",settings:{wall:b.system.wallId ? {id:b.system.wallId.includes(".") ? b.system.wallId : tile.parent.walls.get(b.system.wallId)?.uuid} : null,requestSave:b.system.requestSave,saveDC:b.system.saveDC,saveAbility:b.system.saveAbility}});
   }
   for (const a of tile.getFlag("monks-active-tiles","actions") ?? []) {
     if (a.action === `${ID}.pitTrap`) configs.push({type:"pit",settings:a.data ?? {}});

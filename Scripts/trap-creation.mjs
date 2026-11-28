@@ -1,3 +1,4 @@
+import { SAVE_ABILITIES, creationSettings } from "./trap-settings.mjs";
 import { FLOOR_PIT, saveSnapshot } from "./tile-snapshot.mjs";
 
 const ID = "trap-animator";
@@ -26,25 +27,16 @@ async function createTrap() {
   cancelPlacement?.();
   const scene = canvas.scene;
   const level = canvas.level;
-  const type = await foundry.applications.api.DialogV2.wait({
-    window: { title: "Create Trap" },
-    content: "<p>Choose a trap, then drag its area on the map. Press Escape to cancel placement.</p>",
-    rejectClose: false,
-    buttons: [
-      { action: "pit", label: "Pit Trap", default: true },
-      { action: "spikedPit", label: "Spiked Pit" },
-      { action: "dart", label: "Dart Wall" },
-      { action: "cancel", label: "Cancel" }
-    ]
-  });
-  if (!["pit", "spikedPit", "dart"].includes(type) || !canvas.ready || canvas.scene !== scene || canvas.level !== level) return;
+  const configuration = await configureTrap();
+  if (!configuration || !canvas.ready || canvas.scene !== scene || canvas.level !== level) return;
+  const {type, ...settings} = configuration;
   canvas.tiles.activate();
   ui.notifications.info("Drag the trap area on the map. Escape cancels placement.");
   const bounds = await drawTrapArea();
   if (!bounds || !canvas.ready || canvas.scene !== scene || canvas.level !== level) return;
-  const { tile } = await createTrapDocuments(scene, bounds, type, level);
+  const { tile } = await createTrapDocuments(scene, bounds, type, level, settings);
   tile.object?.control({ releaseOthers: true });
-  ui.notifications.info("Trap created. Move a token into its region to test it. Edit the region behavior for trap options.");
+  ui.notifications.info("Trap created. Entering its region sends the GM a confirmation card.");
 }
 
 export function drawTrapArea() {
@@ -106,7 +98,8 @@ export function drawTrapArea() {
   });
 }
 
-export async function createTrapDocuments(scene, bounds, type, level = null) {
+export async function createTrapDocuments(scene, bounds, type, level = null, settings = {}) {
+  const save = creationSettings(settings);
   if (!game.user.isGM) throw new Error("Only the GM can create traps.");
   if (!["pit", "spikedPit", "dart"].includes(type)) throw new Error("Choose a trap type.");
   if (![bounds.x, bounds.y, bounds.width, bounds.height].every(Number.isFinite) || bounds.width <= 0 || bounds.height <= 0) {
@@ -139,8 +132,8 @@ export async function createTrapDocuments(scene, bounds, type, level = null) {
         name,
         type: type === "dart" ? `${ID}.dartWall` : FLOOR_PIT,
         system: type === "dart"
-          ? { tileId: tile.uuid, wallId: "", requestSave: true, saveDC: 15 }
-          : { tileId: tile.uuid, spikes: type === "spikedPit" }
+          ? { tileId: tile.uuid, wallId: "", ...save }
+          : { tileId: tile.uuid, spikes: type === "spikedPit", ...save }
       }]
     }]);
     if (!region) throw new Error("Foundry could not create the trap region.");
@@ -151,3 +144,48 @@ export async function createTrapDocuments(scene, bounds, type, level = null) {
     throw error;
   }
 }
+
+export function configureTrap() {
+  const abilities = Object.entries(SAVE_ABILITIES).map(([key,label]) => `<option value="${key}" ${key === "dex" ? "selected" : ""}>${label}</option>`).join("");
+  return foundry.applications.api.DialogV2.wait({
+    window:{title:"Create Trap"}, rejectClose:false,
+    content:`<div class="form-group"><label>Trap type</label><select name="trapType" required>
+      <option value="">Choose a trap…</option><option value="pit">Pit Trap</option>
+      <option value="spikedPit">Spiked Pit</option><option value="dart">Dart Wall</option></select></div>
+      <fieldset data-trap-settings hidden disabled style="display:none"><legend>Saving throw</legend>
+        <p data-trap-description></p>
+        <div class="form-group"><label>Request saving throw</label><input name="requestSave" type="checkbox" checked></div>
+        <div class="form-group"><label>Ability</label><select name="saveAbility">${abilities}</select></div>
+        <div class="form-group"><label>Save DC</label><input name="saveDC" type="number" value="15" min="1" step="1" required></div>
+      </fieldset><p>Choose your settings, then click Draw Trap Area and drag on the map. Escape cancels placement.</p>`,
+    render:(event,dialog) => bindTrapConfiguration(dialog.element),
+    buttons:[{action:"create",label:"Draw Trap Area",default:true,callback:(event,button) => {
+      const form = button.form;
+      if (!form.reportValidity()) throw new Error("Choose a trap and enter a valid save DC.");
+      return {type:form.elements.trapType.value,...creationSettings({
+        requestSave:form.elements.requestSave.checked,
+        saveAbility:form.elements.saveAbility.value,saveDC:form.elements.saveDC.value
+      })};
+    }},{action:"cancel",label:"Cancel",callback:()=>null}]
+  });
+}
+export function bindTrapConfiguration(element) {
+  const type = element.querySelector('[name="trapType"]');
+  const fieldset = element.querySelector('[data-trap-settings]');
+  const request = element.querySelector('[name="requestSave"]');
+  const ability = element.querySelector('[name="saveAbility"]');
+  const dc = element.querySelector('[name="saveDC"]');
+  const description = element.querySelector('[data-trap-description]');
+  const draw = element.querySelector('[data-action="create"]');
+  const update = () => {
+    const chosen = ["pit","spikedPit","dart"].includes(type.value);
+    fieldset.hidden = !chosen; fieldset.disabled = !chosen; fieldset.style.display = chosen ? "" : "none";
+    ability.disabled = dc.disabled = !request.checked;
+    description.textContent = type.value === "dart" ? "Avoid the dart volley." : type.value === "spikedPit" ? "Avoid falling into the spiked pit." : "Avoid falling into the pit.";
+    if (draw) draw.disabled = !chosen;
+  };
+  type.addEventListener("change",update);
+  request.addEventListener("change",update);
+  update();
+}
+
