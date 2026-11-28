@@ -44,3 +44,18 @@
 .trap-animator-map-menu button[role="menuitem"] i {
   font-size: 15px;
 }
+
+.trap-spell-drop {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  min-height: 44px;
+  padding: 0.5rem;
+  margin-bottom: 0.5rem;
+  border: 1px dashed currentColor;
+  border-radius: 5px;
+}
+
+.trap-spell-drop img {
+  object-fit: contain;
+}

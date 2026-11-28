@@ -1,0 +1,195 @@
+const escape = value => String(value ?? "").replace(/[&<>"']/g, character =>
+  ({"&":"&amp;", "<":"&lt;", ">":"&gt;", '"':"&quot;", "'":"&#39;"})[character]);
+
+const areaTypes = {none:"Triggering token", circle:"Circle", cone:"Cone", line:"Line", square:"Square"};
+const areaForTemplate = {
+  circle:"circle", sphere:"circle", radius:"circle", cylinder:"circle", emanation:"circle",
+  cone:"cone", line:"line", ray:"line", cube:"square", square:"square"
+};
+
+function defaultsForSpell(spell) {
+  const target = spell.system?.target;
+  const template = target?.template ?? target;
+  return {
+    shape: areaForTemplate[template?.type] ?? "none",
+    size: Number(template?.size ?? template?.value) || 15,
+    width: Number(template?.width) || 5
+  };
+}
+
+async function spellChoices() {
+  const choices = [...game.items].filter(item => item.type === "spell")
+    .map(item => ({uuid:item.uuid, name:item.name, source:"World Items"}));
+  const packs = [...game.packs].filter(pack => pack.documentName === "Item");
+  const indexes = await Promise.allSettled(packs.map(pack => pack.getIndex({fields:["type"]})));
+  for (const [index, result] of indexes.entries()) {
+    if (result.status !== "fulfilled") continue;
+    const pack = packs[index];
+    for (const item of result.value) {
+      if (item.type === "spell") choices.push({
+        uuid:item.uuid ?? `Compendium.${pack.collection}.Item.${item._id}`, name:item.name, source:pack.title
+      });
+    }
+  }
+  return choices.sort((a,b) => a.name.localeCompare(b.name) || a.source.localeCompare(b.source));
+}
+
+export function configureSpellTrap(existing = {}, {editing = false} = {}) {
+  let spell = existing.spell ?? null;
+  let choices;
+  let loading = false;
+  const initial = existing.area ?? defaultsForSpell(spell ?? {});
+  const options = Object.entries(areaTypes).map(([value,label]) =>
+    `<option value="${value}" ${value === initial.shape ? "selected" : ""}>${label}</option>`).join("");
+  const methods = [["motionSensor","Motion sensor"], ["pressurePlate","Pressure plate"], ["manual","Manual only"]];
+  return foundry.applications.api.DialogV2.wait({
+    window:{title:editing ? "Edit Spell Trap" : "Choose Trap Spell"}, rejectClose:false,
+    content:`<div class="trap-spell-drop" data-spell-drop tabindex="0">
+      <img data-spell-icon alt="" width="32" height="32" hidden><span data-spell-name></span>
+      <button type="button" data-spell-replace hidden>Replace Spell</button>
+    </div>
+    <div class="form-group"><label for="trap-spell-search">Find a spell</label><input id="trap-spell-search" type="search" placeholder="Search world items and compendiums"></div>
+    <div data-spell-results></div>
+    <div class="form-group"><label>Activation method</label><select name="method">${methods.map(([value,label]) =>
+      `<option value="${value}" ${value === existing.activationMethod ? "selected" : ""}>${label}</option>`).join("")}</select></div>
+    <div class="form-group"><label>Effect area</label><select name="shape">${options}</select></div>
+    <div class="form-group" data-spell-size><label>Size (scene units)</label><input name="size" type="number" min="0.01" step="any" required value="${escape(initial.size)}"></div>
+    <div class="form-group" data-spell-width><label>Line width (scene units)</label><input name="width" type="number" min="0.01" step="any" required value="${escape(initial.width)}"></div>
+    ${editing ? '<div class="form-group" data-spell-position><label><input name="reposition" type="checkbox"> Reposition effect area</label></div>' : ""}
+    <div class="form-group"><label for="trap-spell-notes">GM notes</label><textarea id="trap-spell-notes" name="notes" rows="2">${escape(existing.notes)}</textarea></div>`,
+    render:(_event, dialog) => {
+      const root = dialog.element;
+      const drop = root.querySelector("[data-spell-drop]");
+      const name = root.querySelector("[data-spell-name]");
+      const icon = root.querySelector("[data-spell-icon]");
+      const replace = root.querySelector("[data-spell-replace]");
+      const search = root.querySelector("#trap-spell-search");
+      const results = root.querySelector("[data-spell-results]");
+      const shape = root.querySelector('[name="shape"]');
+      const size = root.querySelector('[name="size"]');
+      const width = root.querySelector('[name="width"]');
+      const refreshArea = () => {
+        size.disabled = shape.value === "none";
+        width.disabled = shape.value !== "line";
+        root.querySelector("[data-spell-size]").style.display = size.disabled ? "none" : "";
+        root.querySelector("[data-spell-width]").style.display = width.disabled ? "none" : "";
+        const position = root.querySelector("[data-spell-position]");
+        if (position) position.hidden = size.disabled;
+      };
+      const refreshSpell = () => {
+        name.textContent = spell?.name ?? "Drop a spell here";
+        replace.hidden = !spell;
+        icon.hidden = !spell?.img;
+        if (spell?.img) icon.src = spell.img;
+      };
+      replace.addEventListener("click", () => search.focus());
+      const select = async uuid => {
+        try {
+          const item = await fromUuid(uuid);
+          if (item?.documentName !== "Item" || item.type !== "spell") throw new Error("Choose an Item of type Spell.");
+          spell = item.toObject();
+          const defaults = defaultsForSpell(spell);
+          shape.value = defaults.shape;
+          size.value = defaults.size;
+          width.value = defaults.width;
+          search.value = "";
+          results.replaceChildren();
+          refreshSpell();
+          refreshArea();
+        } catch (error) { ui.notifications.warn(error.message); }
+      };
+      drop.addEventListener("dragover", event => event.preventDefault());
+      drop.addEventListener("drop", event => {
+        event.preventDefault();
+        event.stopPropagation();
+        let data;
+        try { data = JSON.parse(event.dataTransfer.getData("text/plain")); }
+        catch { return ui.notifications.warn("Drop a spell from Items or a compendium."); }
+        if (data?.type === "Item" && data.uuid) void select(data.uuid);
+        else ui.notifications.warn("Drop a spell from Items or a compendium.");
+      });
+      search.addEventListener("input", async () => {
+        const showMatches = () => {
+          const query = search.value.trim().toLowerCase();
+          results.replaceChildren();
+          if (!query) return;
+          const matches = choices.filter(entry => entry.name.toLowerCase().includes(query)).slice(0, 60);
+          if (!matches.length) {
+            results.textContent = "No matching spells.";
+            return;
+          }
+          const picker = document.createElement("select");
+          picker.setAttribute("aria-label","Matching spells");
+          picker.append(new Option("Choose a matching spell…",""));
+          for (const entry of matches) picker.append(new Option(`${entry.name} · ${entry.source}`,entry.uuid));
+          picker.addEventListener("change", () => { if (picker.value) void select(picker.value); });
+          results.append(picker);
+        };
+        if (choices) return showMatches();
+        if (loading || !search.value.trim()) return;
+        loading = true;
+        results.textContent = "Loading spell index…";
+        try { choices = await spellChoices(); showMatches(); }
+        catch (error) { results.textContent = error.message; }
+        finally { loading = false; }
+      });
+      shape.addEventListener("change",refreshArea);
+      refreshSpell();
+      refreshArea();
+    },
+    buttons:[
+      {action:"save", label:editing ? "Save Spell Trap" : "Continue", default:true, callback:(_event, button) => {
+        if (!spell) throw new Error("Choose a spell first.");
+        const {method,shape,size,width,notes,reposition} = button.form.elements;
+        if (!button.form.reportValidity()) throw new Error("Enter valid area dimensions.");
+        return {spell, activationMethod:method.value, notes:notes.value.trim(), reposition:!!reposition?.checked,
+          area:{shape:shape.value, size:Number(size.value), width:Number(width.value)}};
+      }},
+      ...(editing && spell ? [{action:"remove", label:"Remove Spell", callback:() => ({remove:true})}] : []),
+      {action:"cancel", label:"Cancel", callback:() => null}
+    ]
+  });
+}
+
+export function spellAreaShape(area, origin, pointer, pixelsPerUnit) {
+  const size = area.size * pixelsPerUnit;
+  if (!(size > 0)) throw new Error("Enter a positive spell area size.");
+  const {x,y} = origin;
+  if (area.shape === "circle") return {type:"circle",x,y,radius:size,gridBased:false};
+  if (area.shape === "square") {
+    const half = size / 2;
+    return {type:"polygon", points:[x-half,y-half,x+half,y-half,x+half,y+half,x-half,y+half]};
+  }
+  const angle = Math.atan2(pointer.y-y,pointer.x-x);
+  const along = (length,theta) => [x+length*Math.cos(theta),y+length*Math.sin(theta)];
+  if (area.shape === "cone") {
+    const halfAngle = Math.atan(0.5);
+    const points = [x,y];
+    for (let i=0; i<=12; i++) points.push(...along(size,angle-halfAngle+2*halfAngle*i/12));
+    return {type:"polygon",points};
+  }
+  const halfWidth = area.width * pixelsPerUnit / 2;
+  if (!(halfWidth > 0)) throw new Error("Enter a positive spell line width.");
+  const [endX,endY] = along(size,angle);
+  const dx = -Math.sin(angle)*halfWidth;
+  const dy = Math.cos(angle)*halfWidth;
+  return {type:"polygon",points:[x+dx,y+dy,endX+dx,endY+dy,endX-dx,endY-dy,x-dx,y-dy]};
+}
+
+export async function postSpellTrap({tile,tokens,action}) {
+  const behavior = await fromUuid(action.data.behaviorUuid);
+  const {spell,effectRegionId,notes} = behavior?.system?.payload ?? {};
+  if (!behavior || behavior.disabled || behavior.scene !== tile.parent
+    || ![tile.id,tile.uuid].includes(behavior.system.tileId)) return ui.notifications.warn("The spell trap configuration is no longer available.");
+  if (!spell) return ui.notifications.warn("This trap has no spell attached.");
+  const region = effectRegionId ? tile.parent.regions.get(effectRegionId) : null;
+  if (effectRegionId && !region) return ui.notifications.warn("The spell trap’s effect region is missing.");
+  const targets = [...(region?.tokens ?? tokens)].filter(token => token.actor);
+  const description = spell.system?.description?.value ?? "";
+  const content = await foundry.applications.ux.TextEditor.implementation.enrichHTML(description);
+  const names = targets.map(token => escape(token.name)).join(", ") || "None";
+  await CONFIG.ChatMessage.documentClass.create({
+    content:`<h3>${escape(spell.name)}</h3><p><strong>Targets:</strong> ${names}</p>${content}${notes ? `<p><strong>GM notes:</strong> ${escape(notes).replace(/\n/g,"<br>")}</p>` : ""}`,
+    whisper:game.users.filter(user => user.isGM).map(user => user.id)
+  });
+}

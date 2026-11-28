@@ -1,5 +1,6 @@
 import { ACTIVATION_METHODS, GAS_WALL_RESTRICTION, SAVE_ABILITIES, creationSettings } from "./trap-settings.mjs";
 import { FLOOR_PIT, saveSnapshot } from "./tile-snapshot.mjs";
+import { configureSpellTrap, spellAreaShape } from "./spell-trap.mjs";
 
 const ID = "trap-animator";
 let cancelPlacement;
@@ -30,16 +31,32 @@ async function createTrap() {
   const configuration = await configureTrap();
   if (!configuration || !canvas.ready || canvas.scene !== scene || canvas.level !== level) return;
   const {type, ...settings} = configuration;
+  if (type === "spell") {
+    const spellSettings = await configureSpellTrap({activationMethod:settings.activationMethod});
+    if (!spellSettings || !canvas.ready || canvas.scene !== scene || canvas.level !== level) return;
+    Object.assign(settings, spellSettings);
+  }
   canvas.tiles.activate();
   ui.notifications.info("Drag the trap area on the map. Escape cancels placement.");
   const bounds = await drawTrapArea();
   if (!bounds || !canvas.ready || canvas.scene !== scene || canvas.level !== level) return;
+  if (type === "spell" && settings.area.shape !== "none") {
+    settings.effectShape = await placeSpellArea(settings.area, scene);
+    if (!settings.effectShape || !canvas.ready || canvas.scene !== scene || canvas.level !== level) return;
+  }
   const { tile } = await createTrapDocuments(scene, bounds, type, level, settings);
   tile.object?.control({ releaseOthers: true });
   ui.notifications.info("Trap created. Entering its region sends the GM a confirmation card.");
 }
 
-export function drawTrapArea() {
+export function placeSpellArea(area, scene) {
+  ui.notifications.info("Place the spell’s effect area. For a cone or line, drag to aim it. Escape cancels.");
+  const pixelsPerUnit = scene.dimensions.size / scene.grid.distance;
+  if (!Number.isFinite(pixelsPerUnit) || pixelsPerUnit <= 0) throw new Error("Set a positive scene grid distance before placing the spell area.");
+  return drawTrapArea((origin, pointer) => spellAreaShape(area, origin, pointer, pixelsPerUnit));
+}
+
+export function drawTrapArea(makeSpellShape) {
   const stage = canvas.stage;
   const rect = canvas.dimensions.rect;
   const overlay = new PIXI.Graphics();
@@ -83,13 +100,22 @@ export function drawTrapArea() {
     overlay.on("pointermove", event => {
       if (!origin) return;
       event.stopPropagation();
-      const area = areaAt(pointAt(event));
-      overlay.clear().lineStyle(2 / stage.scale.x, 0xffaa33, 1).beginFill(0xffaa33, 0.15)
-        .drawRect(area.x, area.y, area.width, area.height).endFill();
+      const pointer = pointAt(event);
+      overlay.clear().lineStyle(2 / stage.scale.x, 0xffaa33, 1).beginFill(0xffaa33, 0.15);
+      if (makeSpellShape) {
+        const shape = makeSpellShape(origin, pointer);
+        if (shape.type === "circle") overlay.drawCircle(shape.x, shape.y, shape.radius);
+        else overlay.drawPolygon(shape.points);
+      } else {
+        const area = areaAt(pointer);
+        overlay.drawRect(area.x, area.y, area.width, area.height);
+      }
+      overlay.endFill();
     });
     const drop = event => {
       if (!origin) return;
       event.stopPropagation();
+      if (makeSpellShape) return finish(makeSpellShape(origin, pointAt(event)));
       const area = areaAt(pointAt(event));
       finish(area.width > 0 && area.height > 0 ? area : null);
     };
@@ -102,7 +128,8 @@ const trapTypes = {
   pit: { name: "Pit Trap", behavior: FLOOR_PIT, description: "Avoid falling into the pit." },
   spikedPit: { name: "Spiked Pit", behavior: FLOOR_PIT, description: "Avoid falling into the spiked pit." },
   dart: { name: "Dart Wall", behavior: `${ID}.dartWall`, description: "Avoid the dart volley." },
-  poisonGas: { name: "Poison Gas", behavior: `${ID}.poisonGas`, description: "Draw the area that triggers the trap. The gas spreads from its center to the specified radius." }
+  poisonGas: { name: "Poison Gas", behavior: `${ID}.poisonGas`, description: "Draw the area that triggers the trap. The gas spreads from its center to the specified radius." },
+  spell: {name:"Spell Trap", behavior:`${ID}.spellTrap`, description:"Choose a spell, then draw the glyph’s trigger area."}
 };
 
 export async function createTrapDocuments(scene, bounds, type, level = null, settings = {}) {
@@ -110,7 +137,7 @@ export async function createTrapDocuments(scene, bounds, type, level = null, set
   if (!Object.hasOwn(trapTypes, type)) throw new Error("Choose a trap type.");
   const {name, behavior} = trapTypes[type];
   const activationMethod = settings.activationMethod ?? (behavior === FLOOR_PIT ? "pressurePlate" : "motionSensor");
-  if (!Object.hasOwn(ACTIVATION_METHODS, activationMethod)) throw new Error("Choose an activation method.");
+  if (!Object.hasOwn(ACTIVATION_METHODS, activationMethod) && !(type === "spell" && activationMethod === "manual")) throw new Error("Choose an activation method.");
   const save = creationSettings({saveAbility: type === "poisonGas" ? "con" : "dex", ...settings});
   let cloudRadius;
   if (type === "poisonGas") {
@@ -123,6 +150,7 @@ export async function createTrapDocuments(scene, bounds, type, level = null, set
   let tile;
   let region;
   let cloudRegion;
+  let effectRegion;
   try {
     [tile] = await scene.createEmbeddedDocuments("Tile", [{
       name, x: bounds.x + bounds.width / 2, y: bounds.y + bounds.height / 2,
@@ -139,18 +167,27 @@ export async function createTrapDocuments(scene, bounds, type, level = null, set
     if (!canvas.ready || canvas.scene !== scene || (canvas.level ?? null) !== level) {
       throw new Error("The viewed scene or level changed during trap creation. Create the trap again on the desired floor.");
     }
+    let system;
+    if (type === "spell") {
+      if (settings.spell?.type !== "spell") throw new Error("Choose a spell first.");
+      if (settings.area.shape !== "none") {
+        if (!settings.effectShape) throw new Error("Place the spell’s effect area.");
+        effectRegion = await createSpellEffectRegion(scene, level, settings.spell.name, settings.effectShape);
+      }
+      system = {tileId:tile.uuid, activationMethod,
+        payload:{spell:settings.spell, area:settings.area, notes:settings.notes ?? "", effectRegionId:effectRegion?.id ?? ""}};
+    } else if (type === "dart") system = {tileId:tile.uuid, wallId:"", activationMethod, ...save};
+    else if (behavior === FLOOR_PIT) system = {tileId:tile.uuid, spikes:type === "spikedPit", activationMethod, ...save};
+    else system = {tileId:tile.uuid, areaRole:"trigger", activationMethod, ...save};
     [region] = await scene.createEmbeddedDocuments("Region", [{
       name,
+      ...(type === "spell" ? {visibility:CONST.REGION_VISIBILITY.GAMEMASTER} : {}),
       shapes: [tile.shape.toObject()],
       levels: level ? [level.id] : [],
       behaviors: [{
         name,
         type: behavior,
-        system: type === "dart"
-          ? { tileId: tile.uuid, wallId: "", activationMethod, ...save }
-          : behavior === FLOOR_PIT
-            ? { tileId: tile.uuid, spikes: type === "spikedPit", activationMethod, ...save }
-            : { tileId: tile.uuid, areaRole: "trigger", activationMethod, ...save }
+        system
       }]
     }]);
     if (!region) throw new Error("Foundry could not create the trap region.");
@@ -169,9 +206,19 @@ export async function createTrapDocuments(scene, bounds, type, level = null, set
   } catch (error) {
     if (cloudRegion) await cloudRegion.delete();
     if (region) await region.delete();
+    if (effectRegion) await effectRegion.delete();
     if (tile) await tile.delete();
     throw error;
   }
+}
+
+export async function createSpellEffectRegion(scene, level, name, shape) {
+  const [region] = await scene.createEmbeddedDocuments("Region", [{
+    name:`${name} · Spell Trap Effect`, shapes:[shape], levels:level ? [level.id] : [],
+    visibility:CONST.REGION_VISIBILITY.GAMEMASTER
+  }]);
+  if (!region) throw new Error("Foundry could not create the spell effect region.");
+  return region;
 }
 
 export function configureTrap() {
@@ -195,8 +242,9 @@ export function configureTrap() {
     render:(event,dialog) => bindTrapConfiguration(dialog.element),
     buttons:[{action:"create",label:"Draw Trap Area",default:true,callback:(event,button) => {
       const form = button.form;
-      if (!form.reportValidity()) throw new Error("Choose a trap and enter a valid save DC.");
       const type = form.elements.trapType.value;
+      if (type === "spell") return {type, activationMethod:"motionSensor"};
+      if (!form.reportValidity()) throw new Error("Choose a trap and enter a valid save DC.");
       const gasRadius = form.elements.gasRadius.valueAsNumber;
       if (type === "poisonGas" && !(gasRadius > 0)) throw new Error("Enter a positive gas radius.");
       return {type, gasRadius, activationMethod:form.elements.activationMethod.value,...creationSettings({
@@ -219,13 +267,17 @@ export function bindTrapConfiguration(element) {
   const method = element.querySelector('[name="activationMethod"]');
   const update = () => {
     const chosen = Object.hasOwn(trapTypes, type.value);
-    fieldset.hidden = !chosen; fieldset.disabled = !chosen; fieldset.style.display = chosen ? "" : "none";
+    const showSettings = chosen && type.value !== "spell";
+    fieldset.hidden = !showSettings; fieldset.disabled = !showSettings; fieldset.style.display = showSettings ? "" : "none";
     ability.disabled = dc.disabled = !request.checked;
     description.textContent = chosen ? trapTypes[type.value].description : "";
     const gas = type.value === "poisonGas";
     radiusField.hidden = radiusInput.disabled = !gas;
     radiusField.style.display = gas ? "" : "none";
-    if (draw) draw.disabled = !chosen;
+    if (draw) {
+      draw.disabled = !chosen;
+      draw.textContent = type.value === "spell" ? "Choose Spell" : "Draw Trap Area";
+    }
   };
   type.addEventListener("change", () => {
     ability.value = type.value === "poisonGas" ? "con" : "dex";

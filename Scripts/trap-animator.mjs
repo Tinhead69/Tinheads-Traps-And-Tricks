@@ -3,6 +3,7 @@ import { proposeTrap, registerTrap } from "./trap-management.mjs";
 import { FLOOR_PIT, openFloorPit, sceneDocumentById } from "./tile-snapshot.mjs";
 import "./trap-creation.mjs";
 import "./trap-markers.mjs";
+import { postSpellTrap } from "./spell-trap.mjs";
 
 const ID = "trap-animator";
 const CHANNEL = `module.${ID}`;
@@ -17,6 +18,7 @@ Hooks.once("init", () => {
   const { TOKEN_MOVE_IN, TOKEN_MOVE_WITHIN, TOKEN_TURN_END } = CONST.REGION_EVENTS;
   const dartWall = `${ID}.dartWall`;
   const poisonGas = `${ID}.poisonGas`;
+  const spellTrap = `${ID}.spellTrap`;
   const tileField = () => new StringField({
     initial: "", label: "Trigger tile ID or UUID", hint: "Use the ID or UUID of a tile in this scene."
   });
@@ -124,12 +126,39 @@ Hooks.once("init", () => {
     };
   }
 
+  async function proposeSpell({data:{token,movement}}) {
+    if (!game.users.activeGM?.isSelf || this.activationMethod === "manual" || !this.payload?.spell) return;
+    const tile = sceneDocumentById(this.scene.tiles, this.tileId);
+    if (!tile) return;
+    await proposeTrap({tile,tokens:[token],movement,type:"spell",settings:{
+      activationMethod:this.activationMethod, behaviorUuid:this.parent.uuid,
+      spellName:this.payload.spell.name, area:!!this.payload.effectRegionId
+    }});
+  }
+
+  class SpellTrap extends RegionBehaviorType {
+    static defineSchema() {
+      return {
+        tileId:tileField(),
+        activationMethod:new StringField({
+          initial:"motionSensor", choices:{...ACTIVATION_METHODS, manual:"Manual only"}, label:"Activation method"
+        }),
+        payload:new foundry.data.fields.ObjectField({initial:{}})
+      };
+    }
+
+    static events = {
+      [TOKEN_MOVE_IN]: proposeSpell,
+      [TOKEN_MOVE_WITHIN]: onLanding("spell", proposeSpell)
+    };
+  }
+
   DartWall.events[TOKEN_MOVE_WITHIN] = onLanding("dart", DartWall.events[TOKEN_MOVE_IN]);
   PoisonGas.events[TOKEN_MOVE_WITHIN] = onLanding("poisonGas", PoisonGas.events[TOKEN_MOVE_IN]);
 
-  Object.assign(CONFIG.RegionBehavior.dataModels, { [FLOOR_PIT]: FloorPit, [dartWall]: DartWall, [poisonGas]: PoisonGas });
-  Object.assign(CONFIG.RegionBehavior.typeLabels, { [FLOOR_PIT]: "Floor Pit", [dartWall]: "Dart Wall", [poisonGas]: "Poison Gas" });
-  Object.assign(CONFIG.RegionBehavior.typeIcons, { [FLOOR_PIT]: "fa-solid fa-square-caret-down", [dartWall]: "fa-solid fa-arrow-right", [poisonGas]: "fa-solid fa-cloud" });
+  Object.assign(CONFIG.RegionBehavior.dataModels, { [FLOOR_PIT]: FloorPit, [dartWall]: DartWall, [poisonGas]: PoisonGas, [spellTrap]:SpellTrap });
+  Object.assign(CONFIG.RegionBehavior.typeLabels, { [FLOOR_PIT]: "Floor Pit", [dartWall]: "Dart Wall", [poisonGas]: "Poison Gas", [spellTrap]:"Spell Trap" });
+  Object.assign(CONFIG.RegionBehavior.typeIcons, { [FLOOR_PIT]: "fa-solid fa-square-caret-down", [dartWall]: "fa-solid fa-arrow-right", [poisonGas]: "fa-solid fa-cloud", [spellTrap]:"fa-solid fa-wand-sparkles" });
 });
 
 Hooks.once("setupTileActions", (tiles) => {
@@ -499,6 +528,7 @@ registerTrap("poisonGas", async ({tile, action}) => {
 });
 
 registerTrap("dart", triggerDartWall);
+registerTrap("spell", postSpellTrap);
 registerTrap("pit", async ({tile,tokens,action}) => {
   if (!tile.getFlag(ID,"pitOpen")) await openFloorPit(tile, action.data.spikes ?? false);
   if (game.system.id === "dnd5e" && (action.data.requestSave ?? true)) {

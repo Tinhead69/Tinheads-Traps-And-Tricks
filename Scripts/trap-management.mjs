@@ -1,5 +1,7 @@
 import { trapEntries } from "./trap-markers.mjs";
 import { requiresGroundContact } from "./trap-settings.mjs";
+import { createSpellEffectRegion, placeSpellArea } from "./trap-creation.mjs";
+import { configureSpellTrap } from "./spell-trap.mjs";
 const ID = "trap-animator";
 const handlers = new Map();
 const movements = new Map();
@@ -10,10 +12,14 @@ export const registerTrap = (type, handler) => handlers.set(type, handler);
 export async function proposeTrap({tile, tokens = [], type, settings = {}, movement, manual = false}) {
   if (!game.users.activeGM?.isSelf || tile.getFlag(ID, "disarmed")) return;
   if (type === "pit" && tile.getFlag(ID, "pitOpen")) return;
-  for (const token of new Set(tokens)) {
-    if (token.parent !== tile.parent) continue;
+  const spellArea = type === "spell" && settings.area;
+  const candidates = manual && spellArea && !tokens.length ? [null] : new Set(tokens);
+  for (const token of candidates) {
+    if (token && token.parent !== tile.parent) continue;
     if (!manual && requiresGroundContact(type, settings.activationMethod) && token.elevation !== tile.elevation) continue;
-    const key = type === "poisonGas" ? `${tile.uuid}:${type}` : `${tile.uuid}:${token.uuid}:${type}`;
+    const kind = type === "spell" ? settings.behaviorUuid : type;
+    const areaTrap = type === "poisonGas" || (type === "spell" && settings.area);
+    const key = areaTrap ? `${tile.uuid}:${kind}` : `${tile.uuid}:${token.uuid}:${kind}`;
     if (busy.has(key)) continue;
     busy.add(key);
     try {
@@ -22,10 +28,10 @@ export async function proposeTrap({tile, tokens = [], type, settings = {}, movem
         return p?.key === key && p.state === "pending" && (p.generation ?? 0) === (tile.getFlag(ID,"disarmGeneration") ?? 0);
       });
       if (existing) continue;
-      const name = type === "poisonGas" ? "Poison Gas" : type === "dart" ? "Dart Wall" : settings.spikes ? "Spiked Pit" : "Pit Trap";
-      const proposal = {key, tile:tile.uuid, token:token.uuid, type, settings, name, generation:tile.getFlag(ID,"disarmGeneration") ?? 0, state:"pending"};
+      const name = type === "spell" ? settings.spellName : type === "poisonGas" ? "Poison Gas" : type === "dart" ? "Dart Wall" : settings.spikes ? "Spiked Pit" : "Pit Trap";
+      const proposal = {key, tile:tile.uuid, token:token?.uuid ?? null, type, settings, name, generation:tile.getFlag(ID,"disarmGeneration") ?? 0, state:"pending"};
       const message = await CONFIG.ChatMessage.documentClass.create({
-        content: card(proposal, token.name),
+        content: card(proposal, token?.name ?? "Manual activation"),
         whisper: game.users.filter(u => u.isGM).map(u => u.id),
         flags: {[ID]:{proposal}}
       });
@@ -36,6 +42,7 @@ export async function proposeTrap({tile, tokens = [], type, settings = {}, movem
 function card(p, name) {
   const description = p.type === "poisonGas"
     ? "Triggering releases gas into the entire region. Every token inside can be affected."
+    : p.type === "spell" && p.settings.area ? "Triggering affects tokens inside the spell’s effect area."
     : "Entered or crossed the trap area. The GM decides when to resolve it.";
   return `<p><strong>${escape(p.name)}</strong> — ${escape(name)}</p><p>${description}</p>
     <button type="button" data-trap-decision="trigger">Trigger Trap</button>
@@ -49,28 +56,30 @@ export async function resolveTrap(message, decision) {
   busy.add(message.id);
   try {
     const tile = await fromUuid(p.tile);
-    const token = await fromUuid(p.token);
+    const token = p.token ? await fromUuid(p.token) : null;
+    const sourceRequired = !(p.type === "spell" && p.settings.area);
+    const sourceName = token?.name ?? "Effect area";
     let status = decision === "ignore" ? "Ignored" : "Triggered";
     if (decision === "trigger") {
-      if (!tile || !token || tile.parent !== token.parent) status = "Cancelled: tile or token removed";
+      if (!tile || (sourceRequired && tile.parent !== token?.parent)) status = "Cancelled: tile or token removed";
       else if ((tile.getFlag(ID,"disarmed") || (tile.getFlag(ID,"disarmGeneration") ?? 0) !== (p.generation ?? 0))) status = "Cancelled: trap disarmed";
       else {
         // Do not await movement inside the Region event: the engine is still processing it.
-        const movement = movements.get(message.id) ?? token.movement;
+        const movement = movements.get(message.id) ?? token?.movement;
         await movement?.finished;
         await movement?.animation?.ended;
-        await token.object?.movementAnimationPromise;
+        await token?.object?.movementAnimationPromise;
         if ((tile.getFlag(ID,"disarmed") || (tile.getFlag(ID,"disarmGeneration") ?? 0) !== (p.generation ?? 0))) status = "Cancelled: trap disarmed";
         else {
-          if (tile.parent.tiles.get(tile.id) !== tile || tile.parent.tokens.get(token.id) !== token) throw new Error("The trap or token was removed.");
+          if (tile.parent.tiles.get(tile.id) !== tile || (sourceRequired && tile.parent.tokens.get(token.id) !== token)) throw new Error("The trap or token was removed.");
           if (!handlers.has(p.type)) throw new Error("Unknown trap type.");
           // Claim before effects so reloads or repeated clicks cannot repeat the volley.
-          await message.update({[`flags.${ID}.proposal.state`]:"resolved", content:`<p><strong>${escape(p.name)}</strong> — ${escape(token.name)}: Triggered.</p>`});
-          await handlers.get(p.type)?.({tile,tokens:[token],action:{data:p.settings}});
+          await message.update({[`flags.${ID}.proposal.state`]:"resolved", content:`<p><strong>${escape(p.name)}</strong> — ${escape(sourceName)}: Triggered.</p>`});
+          await handlers.get(p.type)?.({tile,tokens:token ? [token] : [],action:{data:p.settings}});
         }
       }
     }
-    await message.update({[`flags.${ID}.proposal.state`]:"resolved",content:`<p><strong>${escape(p.name)}</strong> — ${escape(token?.name ?? "Token")}: ${escape(status)}.</p>`});
+    await message.update({[`flags.${ID}.proposal.state`]:"resolved",content:`<p><strong>${escape(p.name)}</strong> — ${escape(sourceName)}: ${escape(status)}.</p>`});
   } catch (error) {
     console.error("Trap Animator | GM decision failed",error);
     ui.notifications.error("Trap resolution failed. Check the console before triggering manually.");
@@ -96,6 +105,9 @@ function configurations(tile) {
     if (b.type === `${ID}.floorPit`) configs.push({behavior:b,type:"pit",settings:{spikes:b.system.spikes,requestSave:b.system.requestSave,saveDC:b.system.saveDC,saveAbility:b.system.saveAbility}});
     if (b.type === `${ID}.dartWall`) configs.push({behavior:b,type:"dart",settings:{wall:b.system.wallId ? {id:b.system.wallId.includes(".") ? b.system.wallId : tile.parent.walls.get(b.system.wallId)?.uuid} : null,requestSave:b.system.requestSave,saveDC:b.system.saveDC,saveAbility:b.system.saveAbility}});
     if (b.type === `${ID}.poisonGas` && b.system.areaRole !== "cloud") configs.push({behavior:b,type:"poisonGas",settings:{requestSave:b.system.requestSave,saveDC:b.system.saveDC,saveAbility:b.system.saveAbility}});
+    if (b.type === `${ID}.spellTrap`) configs.push({behavior:b,type:"spell",settings:{
+      behaviorUuid:b.uuid, spellName:b.system.payload?.spell?.name, area:!!b.system.payload?.effectRegionId
+    }});
   }
   for (const a of tile.getFlag("monks-active-tiles","actions") ?? []) {
     if (a.action === `${ID}.pitTrap`) configs.push({type:"pit",settings:a.data ?? {}});
@@ -126,11 +138,48 @@ async function editTrap(tile) {
     document = documents[selected];
     if (!document) return;
   }
+  if (document.type === `${ID}.spellTrap`) return editSpellTrap(tile, document);
   const sheet = document === tile
     ? tile.sheet
     : new foundry.applications.sheets.RegionBehaviorConfig({document});
   if (!sheet) return ui.notifications.warn("Foundry could not open the trap settings.");
   await sheet.render(true);
+}
+
+async function editSpellTrap(tile, behavior) {
+  const scene = tile.parent;
+  const previous = behavior.system.payload;
+  const choice = await configureSpellTrap({...previous, activationMethod:behavior.system.activationMethod},{editing:true});
+  if (!choice || scene.tiles.get(tile.id) !== tile) return;
+  const oldRegion = scene.regions.get(previous?.effectRegionId);
+  const save = (activationMethod, payload) => behavior.update({
+    system:{tileId:behavior.system.tileId, activationMethod, payload}
+  }, {diff:false, recursive:false});
+  if (choice.remove) {
+    await save(behavior.system.activationMethod, {});
+    if (oldRegion) await oldRegion.delete();
+    return;
+  }
+  const {spell,area,activationMethod,notes,reposition} = choice;
+  const changedArea = !previous?.area || area.shape !== previous.area.shape || area.size !== previous.area.size
+    || (area.shape === "line" && area.width !== previous.area.width);
+  let region = area.shape === "none" ? null : oldRegion;
+  if (area.shape !== "none" && (!oldRegion || changedArea || reposition)) {
+    if (!canvas.ready || canvas.scene !== scene) return ui.notifications.warn("View the trap’s scene to place the effect area.");
+    const level = canvas.level ?? null;
+    const levels = Array.from(behavior.region.levels ?? []);
+    if (levels.length && !levels.includes(level?.id)) return ui.notifications.warn("View the trap’s level to place the effect area.");
+    const shape = await placeSpellArea(area,scene);
+    if (!shape || !canvas.ready || canvas.scene !== scene || (canvas.level ?? null) !== level) return;
+    region = await createSpellEffectRegion(scene,level,spell.name,shape);
+  }
+  try {
+    await save(activationMethod, {spell,area,notes,effectRegionId:region?.id ?? ""});
+  } catch (error) {
+    if (region && region !== oldRegion) await region.delete();
+    throw error;
+  }
+  if (oldRegion && oldRegion !== region) await oldRegion.delete();
 }
 
 Hooks.on("renderTileHUD", (hud,html) => {
@@ -157,27 +206,48 @@ async function manageTrap(tile) {
         const cr = actor.system?.details?.cr;
         return cr == null || (typeof cr === "string" && cr.trim() === "");
       });
-      const actorOptions = actors.map(actor => `<label style="display:block"><input type="checkbox" name="affected" value="${escape(actor.id)}"> ${escape(actor.name)}</label>`).join("");
+      const actorOptions = actors.map(actor => `<option value="${escape(actor.id)}">${escape(actor.name)}</option>`).join("");
       const configs = configurations(tile);
       const gasNote = configs.some(config => config.type === "poisonGas")
         ? "<p>Poison Gas uses the actor selection to request activation. The gas affects all tokens inside its region.</p>" : "";
-      const choice = await foundry.applications.api.DialogV2.wait({window:{title:"Manage Trap"},
-        content:`<p>${disarmed ? "Disarmed" : "Armed"}.</p><p>Choose actors for manual triggering.</p>${gasNote}${actorOptions}`,rejectClose:false,
-        buttons:[{action:"trigger",label:"Trigger Manually",callback:(event,button) => ({actorIds:new Set([...button.form.querySelectorAll('input[name="affected"]:checked')].map(input => input.value))})},{action:"edit",label:"Edit Trap"},{action:"toggle",label:disarmed?"Rearm":"Disarm"},{action:"reset",label:"Reset Trap"},{action:"cancel",label:"Cancel"}]});
-      if (choice === "edit") {
-        await editTrap(tile);
-      } else if (choice === "toggle") {
-        if (disarmed && tile.getFlag(ID,"pitOpen")) await tile.setFlag(ID,"pitOpen",false);
-        await tile.update({[`flags.${ID}.disarmed`]:!disarmed, ...(!disarmed ? {[`flags.${ID}.disarmGeneration`]:(tile.getFlag(ID,"disarmGeneration") ?? 0) + 1} : {})});
-        ui.notifications.info(disarmed?"Trap rearmed.":"Trap disarmed.");
+      const spellNote = configs.some(config => config.type === "spell" && config.settings.area)
+        ? "<p>Area spells use their effect region. You can trigger them without selecting an actor.</p>" : "";
+      const buttons = [];
+      if (!disarmed) {
+        buttons.push({
+          action:"trigger", label:"Trigger Manually",
+          callback:(_event, button) => ({actorIds:new Set(button.form.querySelector('multi-select[name="affected"]')?.value ?? [])})
+        }, {action:"disarm", label:"Disarm"});
+      }
+      buttons.push({action:"reset", label:"Reset Trap"}, {action:"cancel", label:"Cancel"});
+      const actorPicker = actorOptions
+        ? `<div class="form-group"><label for="trap-affected-actors">Affected actors</label><multi-select id="trap-affected-actors" name="affected">${actorOptions}</multi-select></div>`
+        : "<p>No eligible actors on this scene.</p>";
+      const choice = await foundry.applications.api.DialogV2.wait({
+        window:{title:"Manage Trap"}, rejectClose:false, buttons,
+        content:disarmed ? "<p>Disarmed. Use Reset Trap to arm it again.</p>" : `<p>Armed.</p>${gasNote}${spellNote}${actorPicker}`
+      });
+      if (choice === "disarm") {
+        await tile.update({
+          [`flags.${ID}.disarmed`]:true,
+          [`flags.${ID}.disarmGeneration`]:(tile.getFlag(ID,"disarmGeneration") ?? 0) + 1
+        });
+        ui.notifications.info("Trap disarmed.");
       } else if (choice === "reset") {
         await resetTrap(tile);
       } else if (choice?.actorIds) {
-        if (tile.getFlag(ID,"disarmed")) return ui.notifications.warn("Rearm the trap before triggering it.");
-        if (!choice.actorIds.size) return ui.notifications.warn("Choose at least one affected actor.");
+        if (tile.getFlag(ID,"disarmed")) return ui.notifications.warn("Reset the trap before triggering it.");
         const tokens = [...tile.parent.tokens].filter(token => token.actor && choice.actorIds.has(token.actorId));
-        if (!tokens.length) return ui.notifications.warn("The selected actors have no tokens on this scene.");
-        for (const config of configurations(tile)) await proposeTrap({tile,tokens,...config,manual:true});
+        const current = configurations(tile);
+        const available = tokens.length ? current : current.filter(config => config.type === "spell" && config.settings.area);
+        if (!available.length) return ui.notifications.warn(choice.actorIds.size ? "The selected actors have no tokens on this scene." : "Choose at least one affected actor.");
+        for (const config of available) {
+          if (config.type === "spell" && !config.settings.spellName) {
+            ui.notifications.warn("Attach a spell using Edit Trap.");
+            continue;
+          }
+          await proposeTrap({tile,tokens,...config,manual:true});
+        }
       }
     } catch(error) { console.error("Trap Animator | Manage trap failed",error); ui.notifications.error(error.message); }
 }
