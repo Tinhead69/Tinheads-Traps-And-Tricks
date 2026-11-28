@@ -19,7 +19,8 @@ export function sceneDocumentById(collection, value) {
 Hooks.on("renderTileHUD", (hud, html) => {
   const tile = hud.document;
   if (!game.user.isGM || !tile) return;
-  const hasPit = tile.getFlag(ID, FLAG) || tile.parent.regions.some((region) =>
+  const hasMonksPit = tile.getFlag("monks-active-tiles", "actions")?.some(action => action.action === `${ID}.pitTrap`);
+  const hasPit = tile.getFlag(ID, FLAG) || hasMonksPit || tile.parent.regions.some((region) =>
     region.behaviors.some((behavior) => behavior.type === FLOOR_PIT
       && sceneDocumentById(tile.parent.tiles, behavior.system.tileId) === tile));
   if (!hasPit) return;
@@ -102,7 +103,7 @@ function matchesFrame(tile, frame) {
   return Object.entries(tileFrame(tile)).every(([key, value]) => frame?.[key] === value);
 }
 
-async function saveSnapshot(placeable, tile) {
+export async function saveSnapshot(placeable, tile) {
   if (!canvas.ready || canvas.scene !== tile.parent || placeable?.document !== tile) {
     throw new Error("Open the trap’s scene before capturing its base image.");
   }

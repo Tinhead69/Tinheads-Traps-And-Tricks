@@ -1,4 +1,5 @@
 import { FLOOR_PIT, openFloorPit, sceneDocumentById } from "./tile-snapshot.mjs";
+import "./trap-creation.mjs";
 
 const ID = "trap-animator";
 const CHANNEL = `module.${ID}`;
@@ -69,6 +70,17 @@ Hooks.once("init", () => {
 
 Hooks.once("setupTileActions", (tiles) => {
   tiles.registerTileGroup(ID, "Trap Animator");
+  tiles.registerTileAction(ID, "pitTrap", {
+    name: "Pit Trap",
+    ctrls: [
+      { id: "spikes", name: "Spiked pit", type: "checkbox", defvalue: false,
+        help: "Reveal spikes when the captured floor cover opens." }
+    ],
+    fn: async ({ tile, action }) => {
+      await openFloorPit(tile, action.data?.spikes ?? false);
+    },
+    content: async () => '<span class="action-style">Pit Trap</span>'
+  });
   tiles.registerTileAction(ID, "dartWall", {
     name: "Dart Wall",
     ctrls: [
