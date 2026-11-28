@@ -151,7 +151,6 @@ async function manageTrap(tile) {
     try {
       if (!game.users.activeGM?.isSelf) return ui.notifications.warn("The active GM manages traps.");
       const disarmed = !!tile.getFlag(ID,"disarmed");
-      const shown = !!tile.getFlag(ID,"revealed");
       const actorIds = new Set([...tile.parent.tokens].filter(token => token.actor).map(token => token.actorId));
       const actors = [...actorIds].map(id => game.actors.get(id)).filter(actor => {
         if (!actor) return false;
@@ -163,8 +162,8 @@ async function manageTrap(tile) {
       const gasNote = configs.some(config => config.type === "poisonGas")
         ? "<p>Poison Gas uses the actor selection to request activation. The gas affects all tokens inside its region.</p>" : "";
       const choice = await foundry.applications.api.DialogV2.wait({window:{title:"Manage Trap"},
-        content:`<p>${disarmed ? "Disarmed" : "Armed"}. ${shown ? "Shown to players" : "Hidden from players"}.</p><p>Choose actors for manual triggering.</p>${gasNote}${actorOptions}`,rejectClose:false,
-        buttons:[{action:"trigger",label:"Trigger Manually",callback:(event,button) => ({actorIds:new Set([...button.form.querySelectorAll('input[name="affected"]:checked')].map(input => input.value))})},{action:"edit",label:"Edit Trap"},{action:"toggle",label:disarmed?"Rearm":"Disarm"},{action:"reset",label:"Reset Trap"},{action:"reveal",label:shown?"Hide Trap":"Show Trap"},{action:"cancel",label:"Cancel"}]});
+        content:`<p>${disarmed ? "Disarmed" : "Armed"}.</p><p>Choose actors for manual triggering.</p>${gasNote}${actorOptions}`,rejectClose:false,
+        buttons:[{action:"trigger",label:"Trigger Manually",callback:(event,button) => ({actorIds:new Set([...button.form.querySelectorAll('input[name="affected"]:checked')].map(input => input.value))})},{action:"edit",label:"Edit Trap"},{action:"toggle",label:disarmed?"Rearm":"Disarm"},{action:"reset",label:"Reset Trap"},{action:"cancel",label:"Cancel"}]});
       if (choice === "edit") {
         await editTrap(tile);
       } else if (choice === "toggle") {
@@ -173,9 +172,6 @@ async function manageTrap(tile) {
         ui.notifications.info(disarmed?"Trap rearmed.":"Trap disarmed.");
       } else if (choice === "reset") {
         await resetTrap(tile);
-      } else if (choice === "reveal") {
-        await tile.setFlag(ID,"revealed",!shown);
-        ui.notifications.info(shown?"Trap hidden from players.":"Trap shown to players.");
       } else if (choice?.actorIds) {
         if (tile.getFlag(ID,"disarmed")) return ui.notifications.warn("Rearm the trap before triggering it.");
         if (!choice.actorIds.size) return ui.notifications.warn("Choose at least one affected actor.");

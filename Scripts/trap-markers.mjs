@@ -13,14 +13,15 @@ let pending = false;
 let pointerOnCanvas = false;
 
 export function trapEntries(scene, level) {
+  if (!game.user.isGM) return [];
   const traps = new Map();
   const add = (tile, type) => {
-    if (!tile || (!game.user.isGM && !tile.getFlag(ID,"revealed"))) return;
+    if (!tile) return;
     const snapshotLevel = tile.getFlag(ID, "baseSnapshot")?.levelId;
     if (snapshotLevel != null && snapshotLevel !== level?.id) return;
     if (level && (tile.elevation < (level.elevation.bottom ?? -Infinity) || tile.elevation >= (level.elevation.top ?? Infinity))) return;
     const entry = traps.get(tile.id) ?? { tile, types: new Set() };
-    entry.types.add(game.user.isGM && entry.tile.getFlag(ID,"disarmed") ? `${type} (Disarmed)` : type);
+    entry.types.add(tile.getFlag(ID,"disarmed") ? `${type} (Disarmed)` : type);
     traps.set(tile.id, entry);
   };
   for (const region of scene.regions) {
