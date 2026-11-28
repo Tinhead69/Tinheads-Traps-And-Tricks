@@ -1,5 +1,6 @@
 import { FLOOR_PIT, openFloorPit, sceneDocumentById } from "./tile-snapshot.mjs";
 import "./trap-creation.mjs";
+import "./trap-markers.mjs";
 
 const ID = "trap-animator";
 const CHANNEL = `module.${ID}`;
