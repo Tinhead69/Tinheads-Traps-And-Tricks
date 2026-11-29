@@ -378,9 +378,21 @@ async function runSpellAutomation(spell, targets, geometry, scene) {
   };
   const dialog = {configure:false};
   const message = {create:true};
-  const workflow = useActivity
-    ? await midi.completeActivityUse(activities[0],usage,dialog,message)
-    : await midi.completeItemUse(item,{...usage,chooseActivity:activities.length > 1},dialog,message);
+  const hookName = "midi-qol.targetingComplete";
+  const hook = geometry ? Hooks.on(hookName, workflow => {
+    if (workflow.item?.uuid !== item.uuid || typeof workflow.setTargets !== "function") return;
+    // Keep the glyph's Region targets when Midi-QOL finishes template targeting.
+    workflow.setTargets(new Set(targets));
+    workflow.workflowOptions.ignoreUserTargets = true;
+  }) : null;
+  let workflow;
+  try {
+    workflow = useActivity
+      ? await midi.completeActivityUse(activities[0],usage,dialog,message)
+      : await midi.completeItemUse(item,{...usage,chooseActivity:activities.length > 1},dialog,message);
+  } finally {
+    if (hook !== null) Hooks.off(hookName,hook);
+  }
   if (!workflow || (!useActivity && !workflow.activity)) return "unconfirmed";
   if (template && (workflow.aborted || source.system.duration?.units === "inst")
     && template.parent.regions.get(template.id) === template) await template.delete();
@@ -402,8 +414,11 @@ export async function postSpellTrap({tile,tokens,action,behavior = null}) {
     ...foundry.utils.deepClone(geometry), name:spell.name || "Spell Glyph Effect"
   },{parent:scene}) : null;
   const levels = new Set(geometry?.levels ?? []);
-  const targets = region ? [...scene.tokens].filter(token =>
-    token.actor && (!levels.size || levels.has(token.level)) && token.testInsideRegion(region))
+  const targets = region ? [...scene.tokens].filter(token => {
+    const levelId = token.level?.id ?? token.level;
+    if (!token.actor || (levels.size && levelId && !levels.has(levelId))) return false;
+    return token.testInsideRegion(region) || region.testPoint(token.getCenterPoint());
+  })
     : tokens[0]?.actor ? [tokens[0]] : [];
   if (!region && !targets.length) return ui.notifications.warn("This spell glyph needs one triggering token.");
   let automation;
