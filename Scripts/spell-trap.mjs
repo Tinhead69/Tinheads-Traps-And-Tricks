@@ -1,3 +1,5 @@
+import { usesMidiQol } from "./trap-settings.mjs";
+
 const escape = value => String(value ?? "").replace(/[&<>"']/g, character =>
   ({"&":"&amp;", "<":"&lt;", ">":"&gt;", '"':"&quot;", "'":"&#39;"})[character]);
 
@@ -301,9 +303,9 @@ async function trapCaster() {
 }
 
 async function runSpellAutomation(spell, targets) {
-  const midi = globalThis.MidiQOL;
-  if (!game.users.activeGM?.isSelf || !usesMidiQol() || typeof midi?.completeItemUse !== "function"
-    || !Object.keys(spell.system?.activities ?? {}).length) return;
+  if (!game.users.activeGM?.isSelf || !usesMidiQol()) return;
+  const midi = globalThis.MidiQOL ?? game.modules.get("midi-qol")?.api;
+  if (typeof midi?.completeActivityUse !== "function" && typeof midi?.completeItemUse !== "function") return "api-unavailable";
   const provider = automationProvider(spell);
   if (provider && !game.modules.get(provider)?.active) return "provider-inactive";
 
@@ -311,25 +313,38 @@ async function runSpellAutomation(spell, targets) {
   if (!caster) throw new Error("Foundry could not create the spell trap actor.");
   const source = foundry.utils.deepClone(spell);
   source._id = foundry.utils.randomID();
+  source.system ??= {};
+  // The stored spell is released by the glyph and has no slot on its automation actor.
+  source.system.method = "atwill";
+  source.system.prepared = 1;
+  if (source.system.preparation) source.system.preparation = {...source.system.preparation, mode:"atwill", prepared:true};
   const item = new CONFIG.Item.documentClass(source,{parent:caster});
   const activities = [...(item.system.activities ?? [])].filter(activity => activity.canUse);
-  if (!activities.length) return;
-  const workflow = await midi.completeItemUse(item,{
-    chooseActivity:activities.length > 1,
+  if (!activities.length) return "no-activity";
+  const usage = {
     consume:false,
     create:{measuredTemplate:false},
     concentration:{begin:false},
     midiOptions:{
+      spellLevel:Number(source.system.level) || 0,
       targetUuids:targets.map(token => token.uuid),
       ignoreUserTargets:true,
-      workflowOptions:{targetConfirmation:"none"}
+      workflowOptions:{targetConfirmation:"none",noConcentrationCheck:true}
     }
-  },{configure:false},{create:true});
+  };
+  const dialog = {configure:false};
+  const message = {create:true};
+  if (activities.length === 1 && typeof midi.completeActivityUse === "function") {
+    const workflow = await midi.completeActivityUse(activities[0],usage,dialog,message);
+    return workflow && !workflow.aborted ? "complete" : "unconfirmed";
+  }
+  if (typeof midi.completeItemUse !== "function") return "api-unavailable";
+  const workflow = await midi.completeItemUse(item,{...usage,chooseActivity:activities.length > 1},dialog,message);
   return workflow && !workflow.aborted && workflow.activity ? "complete" : "unconfirmed";
 }
 
-export async function postSpellTrap({tile,tokens,action}) {
-  const behavior = await fromUuid(action.data.behaviorUuid);
+export async function postSpellTrap({tile,tokens,action,behavior = null}) {
+  behavior ??= await fromUuid(action.data.behaviorUuid);
   const {spell,effectRegionId,notes} = spellTrapPayload(behavior);
   if (!behavior || behavior.disabled || behavior.scene !== tile.parent
     || ![tile.id,tile.uuid].includes(behavior.system.tileId)) return ui.notifications.warn("The spell trap configuration is no longer available.");
@@ -352,10 +367,11 @@ export async function postSpellTrap({tile,tokens,action}) {
   await CONFIG.ChatMessage.documentClass.create({
     content:`<h3>${escape(spell.name)}</h3><p><strong>Targets:</strong> ${names}</p>${automation === "unconfirmed"
       ? "<p>Midi-QOL did not confirm completion. Check the workflow before applying the spell manually.</p>"
+      : automation === "api-unavailable" ? "<p>Midi-QOL’s spell workflow API is unavailable.</p>"
+      : automation === "no-activity" ? "<p>The saved spell has no usable activity for Midi-QOL.</p>"
       : automation === "provider-inactive" ? `<p>${automationProviders[automationProvider(spell)]} is inactive. Resolve this spell manually.</p>`
       : automation === "complete" ? "<p>Midi-QOL completed the spell workflow.</p>" : ""}${automation === "complete" ? "" : content}${notes ? `<p><strong>GM notes:</strong> ${escape(notes).replace(/\n/g,"<br>")}</p>` : ""}`,
     whisper:game.users.filter(user => user.isGM).map(user => user.id)
   });
 }
-import { usesMidiQol } from "./trap-settings.mjs";
 

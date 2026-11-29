@@ -86,10 +86,10 @@ export async function resolveTrap(message, decision) {
           const candidates = configurations(tile).filter(config => config.type === p.type
             && (!p.settings?.behaviorUuid || p.settings.behaviorUuid === config.behavior?.uuid));
           if (candidates.length !== 1 || !handlers.has(p.type)) throw new Error("The trap configuration changed. Request a new confirmation.");
-          const [{settings}] = candidates;
+          const [{settings,behavior}] = candidates;
           // Claim before effects so reloads or repeated clicks cannot repeat the volley.
           await message.update({[`flags.${ID}.proposal.state`]:"resolved", content:`<p><strong>${escape(p.name)}</strong> — ${escape(sourceName)}: Triggered.</p>`});
-          await handlers.get(p.type)?.({tile,tokens:token ? [token] : [],action:{data:settings}});
+          await handlers.get(p.type)?.({tile,tokens:token ? [token] : [],behavior,action:{data:settings}});
         }
       }
     }
