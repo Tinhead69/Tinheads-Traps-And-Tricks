@@ -1,4 +1,4 @@
-import { ACTIVATION_METHODS, GAS_WALL_RESTRICTION, SAVE_ABILITIES, getSaveAbility, requiresGroundContact } from "./trap-settings.mjs";
+import { ACTIVATION_METHODS, GAS_WALL_RESTRICTION, SAVE_ABILITIES, getSaveAbility, registerTrapSettings, requiresGroundContact, usesMidiQol } from "./trap-settings.mjs";
 import { proposeTrap, registerTrap } from "./trap-management.mjs";
 import { FLOOR_PIT, openFloorPit, sceneDocumentById } from "./tile-snapshot.mjs";
 import "./trap-creation.mjs";
@@ -12,6 +12,7 @@ const DART_WIDTH_PIXELS = 96;
 const GAS_DURATION_ROUNDS = 3;
 
 Hooks.once("init", () => {
+  registerTrapSettings();
   const { RegionBehaviorType } = foundry.data.regionBehaviors;
   const { BooleanField, NumberField, StringField } = foundry.data.fields;
   const { TOKEN_MOVE_IN, TOKEN_MOVE_WITHIN, TOKEN_TURN_END } = CONST.REGION_EVENTS;
@@ -253,13 +254,9 @@ Hooks.on("renderChatMessageHTML", (message, html) => {
   const dc = getSaveDC(message.getFlag(ID, "saveDC"));
   const button = html.querySelector("[data-trap-animator-save]");
   if (!tokenUuid || !button || game.system.id !== "dnd5e") return;
-  if (game.modules.get("midi-qol")?.active) {
-    button.disabled = true;
-    button.title = "Ask the GM to issue this save through Midi-QOL.";
-    return;
-  }
 
   button.addEventListener("click", async () => {
+    if (usesMidiQol()) return ui.notifications.warn("Ask the GM to issue this save through Midi-QOL.");
     button.disabled = true;
     try {
       const token = await fromUuid(tokenUuid);
@@ -341,7 +338,7 @@ async function requestSavingThrow(token, dc, name = "Dart Wall", saveAbility = "
   const abilityName = SAVE_ABILITIES[ability];
   const actor = token.actor;
   if (!actor?.system.abilities?.[ability]) return;
-  if (game.modules.get("midi-qol")?.active) {
+  if (usesMidiQol()) {
     await requestMidiSave(token, name, ability, dc);
     return;
   }

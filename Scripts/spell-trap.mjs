@@ -7,6 +7,27 @@ const areaForTemplate = {
   cone:"cone", line:"line", ray:"line", cube:"square", square:"square"
 };
 const ID = "trap-animator";
+const automationProviders = {
+  "chris-premades":"CPR",
+  "gambits-premades":"Gambit"
+};
+
+function automationProvider(item, packId) {
+  const source = item._stats?.compendiumSource ?? item.flags?.core?.sourceId;
+  const packageId = (packId ?? item.pack ?? source?.match(/^Compendium\.([^.]+)\./)?.[1])?.split(".")[0];
+  if (Object.hasOwn(automationProviders, packageId)) return packageId;
+  if (item.flags?.["chris-premades"]?.info?.identifier) return "chris-premades";
+  if (item.flags?.["gambits-premades"]?.gpsUuid) return "gambits-premades";
+}
+
+function automationLabel(item, packId) {
+  const provider = automationProvider(item, packId);
+  if (provider) return automationProviders[provider];
+  const activities = Object.values(item.system?.activities ?? {});
+  if (item.flags?.["midi-qol"]?.onUseMacroName || activities.some(activity =>
+    ["attack","damage","save","heal","check","summon","enchant","transform","teleport","forward"].includes(activity.type)
+    || activity.effects?.length || activity.flags?.["midi-qol"]?.onUseMacroName)) return "Midi-QOL";
+}
 
 export function privateSpellEntry(id) {
   if (!id || !game.user.isGM) return;
@@ -52,27 +73,46 @@ export async function migratePrivateSpells() {
   }
 }
 
-function defaultsForSpell(spell) {
-  const target = spell.system?.target;
-  const template = target?.template ?? target;
+function defaultsForSpell(spell, sceneUnits) {
+  const getTemplate = target => target?.template ?? target;
+  const itemTemplate = getTemplate(spell.system?.target);
+  const activities = Object.values(spell.system?.activities ?? {});
+  const hasArea = template => Object.hasOwn(areaForTemplate, template?.type);
+  const override = activities.find(activity => activity.target?.override && hasArea(getTemplate(activity.target)));
+  const activityArea = activities.find(activity => activity.target?.override !== false && hasArea(getTemplate(activity.target)));
+  const template = override ? getTemplate(override.target)
+    : hasArea(itemTemplate) ? itemTemplate : getTemplate(activityArea?.target);
+  const unitInMeters = {ft:0.3048, feet:0.3048, foot:0.3048, m:1, meter:1, meters:1, metre:1, metres:1, mi:1609.344, km:1000};
+  const from = unitInMeters[String(template?.units ?? "").trim().toLowerCase()];
+  const to = unitInMeters[String(sceneUnits ?? "").trim().toLowerCase()];
+  const toSceneUnits = value => {
+    const number = Number(value);
+    if (!Number.isFinite(number) || number <= 0) return "";
+    return from && to && from !== to ? Number((number * from / to).toPrecision(10)) : number;
+  };
+  const shape = hasArea(template) ? areaForTemplate[template.type] : "none";
   return {
-    shape: areaForTemplate[template?.type] ?? "none",
-    size: Number(template?.size ?? template?.value) || 15,
-    width: Number(template?.width) || 5
+    shape,
+    size: shape === "none" ? 15 : toSceneUnits(template.size || template.value),
+    width: toSceneUnits(template?.width) || 5
   };
 }
 
 async function spellChoices() {
   const choices = [...game.items].filter(item => item.type === "spell")
-    .map(item => ({uuid:item.uuid, name:item.name, source:"World Items"}));
+    .map(item => ({uuid:item.uuid, name:item.name, source:"World Items", automation:automationLabel(item.toObject())}));
   const packs = [...game.packs].filter(pack => pack.documentName === "Item");
-  const indexes = await Promise.allSettled(packs.map(pack => pack.getIndex({fields:["type"]})));
+  const indexes = await Promise.allSettled(packs.map(pack => pack.getIndex({fields:[
+    "type", "system.activities", "flags.chris-premades.info.identifier", "flags.gambits-premades.gpsUuid",
+    "flags.midi-qol.onUseMacroName", "_stats.compendiumSource"
+  ]})));
   for (const [index, result] of indexes.entries()) {
     if (result.status !== "fulfilled") continue;
     const pack = packs[index];
     for (const item of result.value) {
       if (item.type === "spell") choices.push({
-        uuid:item.uuid ?? `Compendium.${pack.collection}.Item.${item._id}`, name:item.name, source:pack.title
+        uuid:item.uuid ?? `Compendium.${pack.collection}.Item.${item._id}`, name:item.name, source:pack.title,
+        automation:automationLabel(item, pack.collection)
       });
     }
   }
@@ -83,7 +123,8 @@ export function configureSpellTrap(existing = {}, {editing = false} = {}) {
   let spell = existing.spell ?? null;
   let choices;
   let loading = false;
-  const initial = existing.area ?? defaultsForSpell(spell ?? {});
+  const sceneUnits = canvas.scene?.grid?.units;
+  const initial = existing.area ?? defaultsForSpell(spell ?? {}, sceneUnits);
   const options = Object.entries(areaTypes).map(([value,label]) =>
     `<option value="${value}" ${value === initial.shape ? "selected" : ""}>${label}</option>`).join("");
   const methods = [["motionSensor","Motion sensor"], ["pressurePlate","Pressure plate"], ["manual","Manual only"]];
@@ -94,6 +135,7 @@ export function configureSpellTrap(existing = {}, {editing = false} = {}) {
     window:{title:editing ? "Edit Spell Trap" : "Choose Trap Spell"}, rejectClose:false,
     content:`<div class="trap-spell-drop" data-spell-drop tabindex="0">
       <img data-spell-icon alt="" width="32" height="32" hidden><span data-spell-name></span>
+      <span data-spell-automation hidden></span>
       <button type="button" data-spell-replace hidden>Replace Spell</button>
     </div>
     <div class="form-group"><label for="trap-spell-search">Find a spell</label><input id="trap-spell-search" type="search" placeholder="Search world items and compendiums"></div>
@@ -102,7 +144,7 @@ export function configureSpellTrap(existing = {}, {editing = false} = {}) {
       `<option value="${value}" ${value === existing.activationMethod ? "selected" : ""}>${label}</option>`).join("")}</select></div>
     <div class="form-group"><label for="trap-spell-caster">Automation caster</label><select id="trap-spell-caster" name="casterId">
       <option value="">GM resolves manually</option>${casters}</select>
-      <p class="hint">Midi-QOL uses this actor’s spellcasting stats. It does not spend spell slots or resources.</p></div>
+      <p class="hint">When Trap Animator uses Midi-QOL, automation uses this actor’s spellcasting stats without spending spell slots or resources.</p></div>
     <div class="form-group"><label>Effect area</label><select name="shape">${options}</select></div>
     <div class="form-group" data-spell-size><label>Size (scene units)</label><input name="size" type="number" min="0.01" step="any" required value="${escape(initial.size)}"></div>
     <div class="form-group" data-spell-width><label>Line width (scene units)</label><input name="width" type="number" min="0.01" step="any" required value="${escape(initial.width)}"></div>
@@ -113,6 +155,7 @@ export function configureSpellTrap(existing = {}, {editing = false} = {}) {
       const drop = root.querySelector("[data-spell-drop]");
       const name = root.querySelector("[data-spell-name]");
       const icon = root.querySelector("[data-spell-icon]");
+      const automation = root.querySelector("[data-spell-automation]");
       const replace = root.querySelector("[data-spell-replace]");
       const search = root.querySelector("#trap-spell-search");
       const results = root.querySelector("[data-spell-results]");
@@ -132,6 +175,9 @@ export function configureSpellTrap(existing = {}, {editing = false} = {}) {
         replace.hidden = !spell;
         icon.hidden = !spell?.img;
         if (spell?.img) icon.src = spell.img;
+        const label = spell && automationLabel(spell);
+        automation.hidden = !label;
+        automation.textContent = label ? `★ ${label} automation` : "";
       };
       replace.addEventListener("click", () => search.focus());
       const select = async uuid => {
@@ -139,7 +185,11 @@ export function configureSpellTrap(existing = {}, {editing = false} = {}) {
           const item = await fromUuid(uuid);
           if (item?.documentName !== "Item" || item.type !== "spell") throw new Error("Choose an Item of type Spell.");
           spell = item.toObject();
-          const defaults = defaultsForSpell(spell);
+          if (item.uuid?.startsWith("Compendium.")) {
+            spell._stats ??= {};
+            spell._stats.compendiumSource = item.uuid;
+          }
+          const defaults = defaultsForSpell(spell, sceneUnits);
           shape.value = defaults.shape;
           size.value = defaults.size;
           width.value = defaults.width;
@@ -172,7 +222,10 @@ export function configureSpellTrap(existing = {}, {editing = false} = {}) {
           const picker = document.createElement("select");
           picker.setAttribute("aria-label","Matching spells");
           picker.append(new Option("Choose a matching spell…",""));
-          for (const entry of matches) picker.append(new Option(`${entry.name} · ${entry.source}`,entry.uuid));
+          for (const entry of matches) {
+            const label = entry.automation ? `★ ${entry.name} · ${entry.automation} automation · ${entry.source}` : `${entry.name} · ${entry.source}`;
+            picker.append(new Option(label,entry.uuid));
+          }
           picker.addEventListener("change", () => { if (picker.value) void select(picker.value); });
           results.append(picker);
         };
@@ -230,8 +283,9 @@ export function spellAreaShape(area, origin, pointer, pixelsPerUnit) {
 async function runSpellAutomation(spell, casterId, targets) {
   const midi = globalThis.MidiQOL;
   const caster = casterId ? game.actors.get(casterId) : null;
-  if (game.system.id !== "dnd5e" || !game.modules.get("midi-qol")?.active
-    || typeof midi?.completeItemUse !== "function" || !caster) return;
+  if (!usesMidiQol() || typeof midi?.completeItemUse !== "function" || !caster) return;
+  const provider = automationProvider(spell);
+  if (provider && !game.modules.get(provider)?.active) return "provider-inactive";
 
   const source = foundry.utils.deepClone(spell);
   source._id = foundry.utils.randomID();
@@ -274,7 +328,10 @@ export async function postSpellTrap({tile,tokens,action}) {
   await CONFIG.ChatMessage.documentClass.create({
     content:`<h3>${escape(spell.name)}</h3><p><strong>Targets:</strong> ${names}</p>${automation === "unconfirmed"
       ? "<p>Midi-QOL did not confirm completion. Check the workflow before applying the spell manually.</p>"
+      : automation === "provider-inactive" ? `<p>${automationProviders[automationProvider(spell)]} is inactive. Resolve this spell manually.</p>`
       : automation === "complete" ? "<p>Midi-QOL completed the spell workflow.</p>" : ""}${automation === "complete" ? "" : content}${notes ? `<p><strong>GM notes:</strong> ${escape(notes).replace(/\n/g,"<br>")}</p>` : ""}`,
     whisper:game.users.filter(user => user.isGM).map(user => user.id)
   });
 }
+import { usesMidiQol } from "./trap-settings.mjs";
+

@@ -1,3 +1,22 @@
+const ID = "trap-animator";
+const MIDI_SETTING = "useMidiQol";
+
+export function registerTrapSettings() {
+  game.settings.register(ID, MIDI_SETTING, {
+    name:"Use Midi-QOL for traps",
+    hint:"When Midi-QOL is active, use it for trap saves and supported spell automation. Turn this off to use Trap Animator’s save cards and GM spell resolution.",
+    scope:"world",
+    config:true,
+    type:Boolean,
+    default:true
+  });
+}
+
+export function usesMidiQol() {
+  return game.system.id === "dnd5e" && !!game.modules.get("midi-qol")?.active
+    && game.settings.get(ID, MIDI_SETTING) === true;
+}
+
 export const SAVE_ABILITIES = Object.freeze({
   str: "Strength", dex: "Dexterity", con: "Constitution",
   int: "Intelligence", wis: "Wisdom", cha: "Charisma"
