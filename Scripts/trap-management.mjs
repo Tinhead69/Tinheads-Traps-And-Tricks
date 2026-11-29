@@ -1,7 +1,7 @@
 import { trapEntries } from "./trap-markers.mjs";
 import { requiresGroundContact } from "./trap-settings.mjs";
-import { createSpellEffectRegion, placeSpellArea } from "./trap-creation.mjs";
-import { configureSpellTrap, privateSpellEntry, spellTrapPayload, storePrivateSpell, updateSpellBehavior } from "./spell-trap.mjs";
+import { placeSpellArea } from "./trap-creation.mjs";
+import { configureSpellTrap, privateSpellEntry, removeLegacySpellRegion, spellEffectGeometry, spellTrapPayload, storePrivateSpell, updateSpellBehavior } from "./spell-trap.mjs";
 const ID = "trap-animator";
 const handlers = new Map();
 const movements = new Map();
@@ -123,7 +123,8 @@ function configurations(tile) {
     if (b.type === `${ID}.dartWall`) configs.push({behavior:b,type:"dart",settings:{behaviorUuid:b.uuid,wall:b.system.wallId ? {id:b.system.wallId.includes(".") ? b.system.wallId : tile.parent.walls.get(b.system.wallId)?.uuid} : null,requestSave:b.system.requestSave,saveDC:b.system.saveDC,saveAbility:b.system.saveAbility}});
     if (b.type === `${ID}.poisonGas` && b.system.areaRole !== "cloud") configs.push({behavior:b,type:"poisonGas",settings:{behaviorUuid:b.uuid,requestSave:b.system.requestSave,saveDC:b.system.saveDC,saveAbility:b.system.saveAbility}});
     if (b.type === `${ID}.spellTrap`) configs.push({behavior:b,type:"spell",settings:{
-      behaviorUuid:b.uuid, spellName:spellTrapPayload(b).spell?.name, area:!!b.system.payload?.effectRegionId
+      behaviorUuid:b.uuid, spellName:spellTrapPayload(b).spell?.name,
+      area:!!(b.system.payload?.effectGeometry || b.system.payload?.effectRegionId)
     }});
   }
   for (const a of tile.getFlag("monks-active-tiles","actions") ?? []) {
@@ -172,7 +173,7 @@ async function editSpellTrap(tile, behavior) {
   const oldEntry = privateSpellEntry(previous.journalId);
   if (choice.remove) {
     await updateSpellBehavior(behavior, behavior.system.activationMethod, {});
-    if (oldRegion) await oldRegion.delete();
+    if (oldRegion) await removeLegacySpellRegion(scene,oldRegion);
     if (oldEntry) await oldEntry.delete();
     return;
   }
@@ -180,27 +181,26 @@ async function editSpellTrap(tile, behavior) {
   const changedArea = !previous?.area || area.shape !== previous.area.shape || area.size !== previous.area.size
     || (area.position ?? "point") !== (previous.area.position ?? "point")
     || (area.shape === "line" && area.width !== previous.area.width);
-  let region = area.shape === "none" ? null : oldRegion;
-  if (area.shape !== "none" && (!oldRegion || changedArea || reposition)) {
+  let geometry = area.shape === "none" ? null : spellEffectGeometry(previous,scene);
+  if (area.shape !== "none" && (!geometry || changedArea || reposition)) {
     if (!canvas.ready || canvas.scene !== scene) return ui.notifications.warn("View the trap’s scene to place the effect area.");
     const level = canvas.level ?? null;
     const levels = Array.from(behavior.region.levels ?? []);
     if (levels.length && !levels.includes(level?.id)) return ui.notifications.warn("View the trap’s level to place the effect area.");
     const shape = await placeSpellArea(area,scene,tile.shape.center);
     if (!shape || !canvas.ready || canvas.scene !== scene || (canvas.level ?? null) !== level) return;
-    region = await createSpellEffectRegion(scene,level,shape);
+    geometry = {shapes:[shape],levels:level ? [level.id] : []};
   }
   let entry;
   try {
     entry = await storePrivateSpell(spell,notes);
     if (!entry) throw new Error("Foundry could not store the private spell.");
-    await updateSpellBehavior(behavior, activationMethod, {journalId:entry.id,area,effectRegionId:region?.id ?? ""});
+    await updateSpellBehavior(behavior, activationMethod, {journalId:entry.id,area,...(geometry ? {effectGeometry:geometry} : {})});
   } catch (error) {
-    if (region && region !== oldRegion) await region.delete();
     if (entry) await entry.delete();
     throw error;
   }
-  if (oldRegion && oldRegion !== region) await oldRegion.delete();
+  if (oldRegion) await removeLegacySpellRegion(scene,oldRegion);
   if (oldEntry) await oldEntry.delete();
 }
 

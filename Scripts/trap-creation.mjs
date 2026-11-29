@@ -157,7 +157,6 @@ export async function createTrapDocuments(scene, bounds, type, level = null, set
   let tile;
   let region;
   let cloudRegion;
-  let effectRegion;
   let spellEntry;
   try {
     [tile] = await scene.createEmbeddedDocuments("Tile", [{
@@ -180,12 +179,12 @@ export async function createTrapDocuments(scene, bounds, type, level = null, set
       if (settings.spell?.type !== "spell") throw new Error("Choose a spell first.");
       if (settings.area.shape !== "none") {
         if (!settings.effectShape) throw new Error("Place the spell’s effect area.");
-        effectRegion = await createSpellEffectRegion(scene, level, settings.effectShape);
       }
       spellEntry = await storePrivateSpell(settings.spell,settings.notes);
       if (!spellEntry) throw new Error("Foundry could not store the private spell.");
       system = {tileId:tile.uuid, activationMethod,
-        payload:{journalId:spellEntry.id, area:settings.area, effectRegionId:effectRegion?.id ?? ""}};
+        payload:{journalId:spellEntry.id, area:settings.area,
+          ...(settings.effectShape ? {effectGeometry:{shapes:[settings.effectShape],levels:level ? [level.id] : []}} : {})}};
     } else if (type === "dart") system = {tileId:tile.uuid, wallId:"", activationMethod, ...save};
     else if (behavior === FLOOR_PIT) system = {tileId:tile.uuid, spikes:type === "spikedPit", activationMethod, ...save};
     else system = {tileId:tile.uuid, areaRole:"trigger", activationMethod, ...save};
@@ -216,20 +215,10 @@ export async function createTrapDocuments(scene, bounds, type, level = null, set
   } catch (error) {
     if (cloudRegion) await cloudRegion.delete();
     if (region) await region.delete();
-    if (effectRegion) await effectRegion.delete();
     if (spellEntry) await spellEntry.delete();
     if (tile) await tile.delete();
     throw error;
   }
-}
-
-export async function createSpellEffectRegion(scene, level, shape) {
-  const [region] = await scene.createEmbeddedDocuments("Region", [{
-    name:"Spell Glyph Effect", shapes:[shape], levels:level ? [level.id] : [],
-    visibility:CONST.REGION_VISIBILITY.GAMEMASTER
-  }]);
-  if (!region) throw new Error("Foundry could not create the spell effect region.");
-  return region;
 }
 
 export function configureTrap() {

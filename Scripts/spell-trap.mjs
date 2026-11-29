@@ -57,20 +57,44 @@ export function updateSpellBehavior(behavior, activationMethod, payload) {
   return behavior.update({system:{tileId:behavior.system.tileId, activationMethod, payload}}, {diff:false, recursive:false});
 }
 
-export async function migratePrivateSpells() {
+export function spellEffectGeometry(payload, scene) {
+  if (payload?.effectGeometry) return payload.effectGeometry;
+  const legacy = payload?.effectRegionId && scene.regions.get(payload.effectRegionId);
+  if (!legacy) return null;
+  const {shapes,levels,elevation,restriction} = legacy.toObject();
+  return {shapes,levels,elevation,restriction};
+}
+
+export async function removeLegacySpellRegion(scene, region) {
+  if (!region || !/^(Spell (?:Trap|Glyph) Effect|.+ · Spell Trap Effect)$/.test(region.name)
+    || [...region.behaviors].length) return;
+  for (const source of scene.regions) {
+    if ([...source.behaviors].some(behavior =>
+      behavior.type === `${ID}.spellTrap` && behavior.system.payload?.effectRegionId === region.id)) return;
+  }
+  await region.delete();
+}
+
+export async function migrateSpellGlyphs() {
   for (const scene of game.scenes) {
     for (const region of scene.regions) {
       for (const behavior of region.behaviors) {
         if (behavior.type !== `${ID}.spellTrap`) continue;
-        const {spell,notes,journalId,...area} = behavior.system.payload ?? {};
-        if (!spell && notes === undefined) continue;
+        const payload = behavior.system.payload ?? {};
+        const {spell,notes,journalId,effectRegionId,...stored} = payload;
+        const legacy = effectRegionId && scene.regions.get(effectRegionId);
+        if (!spell && notes === undefined && !legacy) continue;
         const entry = spell ? await storePrivateSpell(spell,notes) : null;
+        if (spell && !entry) throw new Error("Foundry could not store the private spell.");
+        const area = legacy ? {effectGeometry:spellEffectGeometry(payload,scene)}
+          : effectRegionId ? {effectRegionId} : {};
         try {
-          await updateSpellBehavior(behavior, behavior.system.activationMethod, {...area, journalId:entry?.id ?? journalId ?? ""});
+          await updateSpellBehavior(behavior, behavior.system.activationMethod, {...stored,...area,journalId:entry?.id ?? journalId ?? ""});
         } catch (error) {
           if (entry) await entry.delete();
           throw error;
         }
+        if (legacy) await removeLegacySpellRegion(scene,legacy);
       }
     }
   }
@@ -302,7 +326,7 @@ async function trapCaster() {
   return casterCreation;
 }
 
-async function runSpellAutomation(spell, targets, region) {
+async function runSpellAutomation(spell, targets, geometry, scene) {
   if (!game.users.activeGM?.isSelf || !usesMidiQol()) return;
   const midi = globalThis.MidiQOL ?? game.modules.get("midi-qol")?.api;
   if (typeof midi?.completeActivityUse !== "function" && typeof midi?.completeItemUse !== "function") return "api-unavailable";
@@ -327,14 +351,13 @@ async function runSpellAutomation(spell, targets, region) {
   if (!activities.length) return "no-activity";
   const useActivity = activities.length === 1 && typeof midi.completeActivityUse === "function";
   if (!useActivity && typeof midi.completeItemUse !== "function") return "api-unavailable";
-  if (region && !targets.length && activities.every(activity => activity.save)) return "no-targets";
+  if (geometry && !targets.length && activities.every(activity => activity.save)) return "no-targets";
   let template;
-  if (region) {
+  if (geometry) {
     // Midi-QOL waits for an area template even with automatic template creation disabled.
     // Give it a per-cast Region so undo and spell macros can never remove the glyph's saved footprint.
-    const {shapes,levels,elevation,restriction} = region.toObject();
-    [template] = await region.parent.createEmbeddedDocuments("Region", [{
-      name:spell.name,shapes,levels,elevation,restriction,visibility:CONST.REGION_VISIBILITY.GAMEMASTER
+    [template] = await scene.createEmbeddedDocuments("Region", [{
+      ...foundry.utils.deepClone(geometry),name:spell.name,visibility:CONST.REGION_VISIBILITY.GAMEMASTER
     }]);
     if (!template) throw new Error("Foundry could not create the glyph’s Midi-QOL template.");
   }
@@ -367,17 +390,22 @@ async function runSpellAutomation(spell, targets, region) {
 
 export async function postSpellTrap({tile,tokens,action,behavior = null}) {
   behavior ??= await fromUuid(action.data.behaviorUuid);
-  const {spell,effectRegionId,notes} = spellTrapPayload(behavior);
+  const payload = spellTrapPayload(behavior);
+  const {spell,effectRegionId,notes} = payload;
   if (!behavior || behavior.disabled || behavior.scene !== tile.parent
     || ![tile.id,tile.uuid].includes(behavior.system.tileId)) return ui.notifications.warn("The spell trap configuration is no longer available.");
   if (!spell) return ui.notifications.warn("This trap has no spell attached.");
-  const region = effectRegionId ? tile.parent.regions.get(effectRegionId) : null;
-  if (effectRegionId && !region) return ui.notifications.warn("The spell trap’s effect region is missing.");
-  const targets = region ? [...region.tokens].filter(token => token.actor)
+  const scene = tile.parent;
+  const geometry = spellEffectGeometry(payload,scene);
+  if (effectRegionId && !geometry) return ui.notifications.warn("The glyph’s effect area is missing. Use Edit Trap to place it again.");
+  const region = geometry ? new CONFIG.Region.documentClass(foundry.utils.deepClone(geometry),{parent:scene}) : null;
+  const levels = new Set(geometry?.levels ?? []);
+  const targets = region ? [...scene.tokens].filter(token =>
+    token.actor && (!levels.size || levels.has(token.level)) && token.testInsideRegion(region))
     : tokens[0]?.actor ? [tokens[0]] : [];
   if (!region && !targets.length) return ui.notifications.warn("This spell glyph needs one triggering token.");
   let automation;
-  try { automation = await runSpellAutomation(spell,targets,region); }
+  try { automation = await runSpellAutomation(spell,targets,geometry,scene); }
   catch (error) {
     console.error("Trap Animator | Spell automation failed", error);
     automation = "unconfirmed";

@@ -3,7 +3,7 @@ import { proposeTrap, registerTrap } from "./trap-management.mjs";
 import { FLOOR_PIT, openFloorPit, sceneDocumentById } from "./tile-snapshot.mjs";
 import "./trap-creation.mjs";
 import "./trap-markers.mjs";
-import { migratePrivateSpells, postSpellTrap, spellTrapPayload } from "./spell-trap.mjs";
+import { migrateSpellGlyphs, postSpellTrap, spellTrapPayload } from "./spell-trap.mjs";
 
 const ID = "trap-animator";
 const DART_TEXTURE = `modules/${ID}/art/dart.svg`;
@@ -128,13 +128,13 @@ Hooks.once("init", () => {
 
   async function proposeSpell({data:{token,movement}}) {
     if (!game.users.activeGM?.isSelf || this.activationMethod === "manual") return;
-    const {spell,effectRegionId} = spellTrapPayload(this.parent);
+    const {spell,effectRegionId,effectGeometry} = spellTrapPayload(this.parent);
     if (!spell) return;
     const tile = sceneDocumentById(this.scene.tiles, this.tileId);
     if (!tile) return;
     await proposeTrap({tile,tokens:[token],movement,type:"spell",settings:{
       activationMethod:this.activationMethod, behaviorUuid:this.parent.uuid,
-      spellName:spell.name, area:!!effectRegionId
+      spellName:spell.name, area:!!(effectGeometry || effectRegionId)
     }});
   }
 
@@ -210,9 +210,9 @@ Hooks.once("setupTileActions", (tiles) => {
 
 Hooks.once("ready", () => {
   if (game.users.activeGM?.isSelf) {
-    migratePrivateSpells().catch(error => {
-      console.error("Trap Animator | Could not migrate private spell data", error);
-      ui.notifications.error("Trap Animator could not move all spell data to GM-only journals.");
+    migrateSpellGlyphs().catch(error => {
+      console.error("Trap Animator | Could not migrate spell glyphs", error);
+      ui.notifications.error("Trap Animator could not migrate all spell glyphs.");
     });
     constrainExistingGasRegions().catch(error => {
       console.error("Trap Animator | Could not constrain existing gas regions", error);
