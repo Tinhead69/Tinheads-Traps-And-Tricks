@@ -338,15 +338,18 @@ async function runSpellAutomation(spell, targets, region) {
     }]);
     if (!template) throw new Error("Foundry could not create the glyph’s Midi-QOL template.");
   }
+  const targetUuids = targets.map(token => token.uuid);
   const usage = {
     consume:false,
     create:{measuredTemplate:false},
     concentration:{begin:false},
     midiOptions:{
       spellLevel:Number(source.system.level) || 0,
-      targetUuids:targets.map(token => token.uuid),
+      targetUuids,
       ignoreUserTargets:true,
-      workflowOptions:{targetConfirmation:"none",noConcentrationCheck:true,
+      // Midi-QOL's area workflow starts from this snapshot instead of the direct-target list.
+      workflowOptions:{targetConfirmation:"none",noConcentrationCheck:true,ignoreUserTargets:true,
+        preSelectedTargetUuids:targetUuids,
         ...(template ? {templateUuid:template.uuid} : {})}
     }
   };
