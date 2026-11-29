@@ -41,7 +41,8 @@ async function createTrap() {
   const bounds = await drawTrapArea();
   if (!bounds || !canvas.ready || canvas.scene !== scene || canvas.level !== level) return;
   if (type === "spell" && settings.area.shape !== "none") {
-    settings.effectShape = await placeSpellArea(settings.area, scene);
+    const center = {x:bounds.x+bounds.width/2, y:bounds.y+bounds.height/2};
+    settings.effectShape = await placeSpellArea(settings.area, scene, center);
     if (!settings.effectShape || !canvas.ready || canvas.scene !== scene || canvas.level !== level) return;
   }
   const { tile } = await createTrapDocuments(scene, bounds, type, level, settings);
@@ -49,11 +50,17 @@ async function createTrap() {
   ui.notifications.info("Trap created. Entering its region sends the GM a confirmation card.");
 }
 
-export function placeSpellArea(area, scene) {
-  ui.notifications.info("Place the spell’s effect area. For a cone or line, drag to aim it. Escape cancels.");
+export function placeSpellArea(area, scene, tileCenter) {
   const pixelsPerUnit = scene.dimensions.size / scene.grid.distance;
   if (!Number.isFinite(pixelsPerUnit) || pixelsPerUnit <= 0) throw new Error("Set a positive scene grid distance before placing the spell area.");
-  return drawTrapArea((origin, pointer) => spellAreaShape(area, origin, pointer, pixelsPerUnit));
+  const centered = area.position === "tile";
+  if (centered && (area.shape === "circle" || area.shape === "square")) {
+    return spellAreaShape(area, tileCenter, tileCenter, pixelsPerUnit);
+  }
+  ui.notifications.info(centered
+    ? "Click in the direction the glyph should aim. Escape cancels."
+    : "Click to place the spell area, or drag from its origin to aim a cone or line. Escape cancels.");
+  return drawTrapArea((origin, pointer) => spellAreaShape(area, centered ? tileCenter : origin, pointer, pixelsPerUnit));
 }
 
 export function drawTrapArea(makeSpellShape) {

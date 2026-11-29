@@ -126,6 +126,7 @@ export function configureSpellTrap(existing = {}, {editing = false} = {}) {
   let loading = false;
   const sceneUnits = canvas.scene?.grid?.units;
   const initial = existing.area ?? defaultsForSpell(spell ?? {}, sceneUnits);
+  const position = existing.area ? existing.area.position ?? "point" : "tile";
   const options = Object.entries(areaTypes).map(([value,label]) =>
     `<option value="${value}" ${value === initial.shape ? "selected" : ""}>${label}</option>`).join("");
   const methods = [["motionSensor","Motion sensor"], ["pressurePlate","Pressure plate"], ["manual","Manual only"]];
@@ -141,6 +142,12 @@ export function configureSpellTrap(existing = {}, {editing = false} = {}) {
     <div class="form-group"><label>Activation method</label><select name="method">${methods.map(([value,label]) =>
       `<option value="${value}" ${value === existing.activationMethod ? "selected" : ""}>${label}</option>`).join("")}</select></div>
     <div class="form-group"><label>Effect area</label><select name="shape">${options}</select></div>
+    <div class="form-group" data-area-position><label for="trap-area-position">Area origin</label>
+      <select id="trap-area-position" name="areaPosition">
+        <option value="tile" ${position === "tile" ? "selected" : ""}>Center on tile</option>
+        <option value="point" ${position === "point" ? "selected" : ""}>Pick a point</option>
+      </select>
+    </div>
     <div class="form-group" data-spell-size><label>Size (scene units)</label><input name="size" type="number" min="0.01" step="any" required value="${escape(initial.size)}"></div>
     <div class="form-group" data-spell-width><label>Line width (scene units)</label><input name="width" type="number" min="0.01" step="any" required value="${escape(initial.width)}"></div>
     ${editing ? '<div class="form-group" data-spell-position><label><input name="reposition" type="checkbox"> Reposition effect area</label></div>' : ""}
@@ -157,11 +164,14 @@ export function configureSpellTrap(existing = {}, {editing = false} = {}) {
       const shape = root.querySelector('[name="shape"]');
       const size = root.querySelector('[name="size"]');
       const width = root.querySelector('[name="width"]');
+      const areaPosition = root.querySelector('[name="areaPosition"]');
       const refreshArea = () => {
         size.disabled = shape.value === "none";
         width.disabled = shape.value !== "line";
         root.querySelector("[data-spell-size]").style.display = size.disabled ? "none" : "";
         root.querySelector("[data-spell-width]").style.display = width.disabled ? "none" : "";
+        areaPosition.disabled = size.disabled;
+        root.querySelector("[data-area-position]").style.display = size.disabled ? "none" : "";
         const position = root.querySelector("[data-spell-position]");
         if (position) position.hidden = size.disabled;
       };
@@ -239,10 +249,10 @@ export function configureSpellTrap(existing = {}, {editing = false} = {}) {
     buttons:[
       {action:"save", label:editing ? "Save Spell Glyph" : "Continue", default:true, callback:(_event, button) => {
         if (!spell) throw new Error("Choose a spell first.");
-        const {method,shape,size,width,notes,reposition} = button.form.elements;
+        const {method,shape,size,width,notes,reposition,areaPosition} = button.form.elements;
         if (!button.form.reportValidity()) throw new Error("Enter valid area dimensions.");
         return {spell, activationMethod:method.value, notes:notes.value.trim(), reposition:!!reposition?.checked,
-          area:{shape:shape.value, size:Number(size.value), width:Number(width.value)}};
+          area:{shape:shape.value, size:Number(size.value), width:Number(width.value), position:areaPosition.value}};
       }},
       ...(editing && spell ? [{action:"remove", label:"Remove Spell", callback:() => ({remove:true})}] : []),
       {action:"cancel", label:"Cancel", callback:() => null}
@@ -326,7 +336,9 @@ export async function postSpellTrap({tile,tokens,action}) {
   if (!spell) return ui.notifications.warn("This trap has no spell attached.");
   const region = effectRegionId ? tile.parent.regions.get(effectRegionId) : null;
   if (effectRegionId && !region) return ui.notifications.warn("The spell trap’s effect region is missing.");
-  const targets = [...(region?.tokens ?? tokens)].filter(token => token.actor);
+  const targets = region ? [...region.tokens].filter(token => token.actor)
+    : tokens[0]?.actor ? [tokens[0]] : [];
+  if (!region && !targets.length) return ui.notifications.warn("This spell glyph needs one triggering token.");
   let automation;
   try { automation = await runSpellAutomation(spell,targets); }
   catch (error) {

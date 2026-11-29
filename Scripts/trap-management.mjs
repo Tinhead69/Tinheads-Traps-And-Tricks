@@ -21,6 +21,9 @@ export async function proposeTrap({tile, tokens = [], type, settings = {}, movem
   if (!game.users.activeGM?.isSelf || tile.getFlag(ID, "disarmed")) return;
   if (type === "pit" && tile.getFlag(ID, "pitOpen")) return;
   const spellArea = type === "spell" && settings.area;
+  if (type === "spell" && !spellArea && tokens.length !== 1) {
+    return ui.notifications.warn("A creature-targeted spell glyph needs exactly one target token.");
+  }
   const candidates = manual && spellArea && !tokens.length ? [null] : new Set(tokens);
   for (const token of candidates) {
     if (token && token.parent !== tile.parent) continue;
@@ -175,6 +178,7 @@ async function editSpellTrap(tile, behavior) {
   }
   const {spell,area,activationMethod,notes,reposition} = choice;
   const changedArea = !previous?.area || area.shape !== previous.area.shape || area.size !== previous.area.size
+    || (area.position ?? "point") !== (previous.area.position ?? "point")
     || (area.shape === "line" && area.width !== previous.area.width);
   let region = area.shape === "none" ? null : oldRegion;
   if (area.shape !== "none" && (!oldRegion || changedArea || reposition)) {
@@ -182,7 +186,7 @@ async function editSpellTrap(tile, behavior) {
     const level = canvas.level ?? null;
     const levels = Array.from(behavior.region.levels ?? []);
     if (levels.length && !levels.includes(level?.id)) return ui.notifications.warn("View the trap’s level to place the effect area.");
-    const shape = await placeSpellArea(area,scene);
+    const shape = await placeSpellArea(area,scene,tile.shape.center);
     if (!shape || !canvas.ready || canvas.scene !== scene || (canvas.level ?? null) !== level) return;
     region = await createSpellEffectRegion(scene,level,shape);
   }
@@ -229,7 +233,9 @@ async function manageTrap(tile) {
       const gasNote = configs.some(config => config.type === "poisonGas")
         ? "<p>Poison Gas uses the actor selection to request activation. The gas affects all tokens inside its region.</p>" : "";
       const spellNote = configs.some(config => config.type === "spell" && config.settings.area)
-        ? "<p>Area spells use their effect region. You can trigger them without selecting an actor.</p>" : "";
+        ? "<p>Area spells use their effect region. You can trigger them without selecting an actor.</p>"
+        : configs.some(config => config.type === "spell")
+          ? "<p>Creature-targeted spells require one target token.</p>" : "";
       const buttons = [];
       if (!disarmed) {
         buttons.push({
