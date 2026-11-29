@@ -302,7 +302,7 @@ async function trapCaster() {
   return casterCreation;
 }
 
-async function runSpellAutomation(spell, targets) {
+async function runSpellAutomation(spell, targets, region) {
   if (!game.users.activeGM?.isSelf || !usesMidiQol()) return;
   const midi = globalThis.MidiQOL ?? game.modules.get("midi-qol")?.api;
   if (typeof midi?.completeActivityUse !== "function" && typeof midi?.completeItemUse !== "function") return "api-unavailable";
@@ -313,14 +313,31 @@ async function runSpellAutomation(spell, targets) {
   if (!caster) throw new Error("Foundry could not create the spell trap actor.");
   const source = foundry.utils.deepClone(spell);
   source._id = foundry.utils.randomID();
+  source.flags ??= {};
+  source.flags["midi-qol"] ??= {};
+  source.flags["midi-qol"].syntheticItem = true;
   source.system ??= {};
   // The stored spell is released by the glyph and has no slot on its automation actor.
   source.system.method = "atwill";
   source.system.prepared = 1;
   if (source.system.preparation) source.system.preparation = {...source.system.preparation, mode:"atwill", prepared:true};
   const item = new CONFIG.Item.documentClass(source,{parent:caster});
+  item.prepareFinalAttributes?.();
   const activities = [...(item.system.activities ?? [])].filter(activity => activity.canUse);
   if (!activities.length) return "no-activity";
+  const useActivity = activities.length === 1 && typeof midi.completeActivityUse === "function";
+  if (!useActivity && typeof midi.completeItemUse !== "function") return "api-unavailable";
+  if (region && !targets.length && activities.every(activity => activity.save)) return "no-targets";
+  let template;
+  if (region) {
+    // Midi-QOL waits for an area template even with automatic template creation disabled.
+    // Give it a per-cast Region so undo and spell macros can never remove the glyph's saved footprint.
+    const {shapes,levels,elevation,restriction} = region.toObject();
+    [template] = await region.parent.createEmbeddedDocuments("Region", [{
+      name:spell.name,shapes,levels,elevation,restriction,visibility:CONST.REGION_VISIBILITY.GAMEMASTER
+    }]);
+    if (!template) throw new Error("Foundry could not create the glyph’s Midi-QOL template.");
+  }
   const usage = {
     consume:false,
     create:{measuredTemplate:false},
@@ -329,18 +346,20 @@ async function runSpellAutomation(spell, targets) {
       spellLevel:Number(source.system.level) || 0,
       targetUuids:targets.map(token => token.uuid),
       ignoreUserTargets:true,
-      workflowOptions:{targetConfirmation:"none",noConcentrationCheck:true}
+      workflowOptions:{targetConfirmation:"none",noConcentrationCheck:true,
+        ...(template ? {templateUuid:template.uuid} : {})}
     }
   };
   const dialog = {configure:false};
   const message = {create:true};
-  if (activities.length === 1 && typeof midi.completeActivityUse === "function") {
-    const workflow = await midi.completeActivityUse(activities[0],usage,dialog,message);
-    return workflow && !workflow.aborted ? "complete" : "unconfirmed";
-  }
-  if (typeof midi.completeItemUse !== "function") return "api-unavailable";
-  const workflow = await midi.completeItemUse(item,{...usage,chooseActivity:activities.length > 1},dialog,message);
-  return workflow && !workflow.aborted && workflow.activity ? "complete" : "unconfirmed";
+  const workflow = useActivity
+    ? await midi.completeActivityUse(activities[0],usage,dialog,message)
+    : await midi.completeItemUse(item,{...usage,chooseActivity:activities.length > 1},dialog,message);
+  if (!workflow || (!useActivity && !workflow.activity)) return "unconfirmed";
+  if (template && (workflow.aborted || source.system.duration?.units === "inst")
+    && template.parent.regions.get(template.id) === template) await template.delete();
+  if (workflow.outcome === "manualSaves") return "manual-saves";
+  return !workflow.aborted && workflow.outcome !== "invalid" ? "complete" : "unconfirmed";
 }
 
 export async function postSpellTrap({tile,tokens,action,behavior = null}) {
@@ -355,7 +374,7 @@ export async function postSpellTrap({tile,tokens,action,behavior = null}) {
     : tokens[0]?.actor ? [tokens[0]] : [];
   if (!region && !targets.length) return ui.notifications.warn("This spell glyph needs one triggering token.");
   let automation;
-  try { automation = await runSpellAutomation(spell,targets); }
+  try { automation = await runSpellAutomation(spell,targets,region); }
   catch (error) {
     console.error("Trap Animator | Spell automation failed", error);
     automation = "unconfirmed";
@@ -369,6 +388,8 @@ export async function postSpellTrap({tile,tokens,action,behavior = null}) {
       ? "<p>Midi-QOL did not confirm completion. Check the workflow before applying the spell manually.</p>"
       : automation === "api-unavailable" ? "<p>Midi-QOL’s spell workflow API is unavailable.</p>"
       : automation === "no-activity" ? "<p>The saved spell has no usable activity for Midi-QOL.</p>"
+      : automation === "no-targets" ? "<p>No creatures were inside the glyph’s effect area, so no saves were requested.</p>"
+      : automation === "manual-saves" ? "<p>Midi-QOL is set to handle saves manually. Use the save controls on its spell card.</p>"
       : automation === "provider-inactive" ? `<p>${automationProviders[automationProvider(spell)]} is inactive. Resolve this spell manually.</p>`
       : automation === "complete" ? "<p>Midi-QOL completed the spell workflow.</p>" : ""}${automation === "complete" ? "" : content}${notes ? `<p><strong>GM notes:</strong> ${escape(notes).replace(/\n/g,"<br>")}</p>` : ""}`,
     whisper:game.users.filter(user => user.isGM).map(user => user.id)
