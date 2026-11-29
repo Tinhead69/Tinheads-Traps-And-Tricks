@@ -398,7 +398,9 @@ export async function postSpellTrap({tile,tokens,action,behavior = null}) {
   const scene = tile.parent;
   const geometry = spellEffectGeometry(payload,scene);
   if (effectRegionId && !geometry) return ui.notifications.warn("The glyph’s effect area is missing. Use Edit Trap to place it again.");
-  const region = geometry ? new CONFIG.Region.documentClass(foundry.utils.deepClone(geometry),{parent:scene}) : null;
+  const region = geometry ? new CONFIG.Region.documentClass({
+    ...foundry.utils.deepClone(geometry), name:spell.name || "Spell Glyph Effect"
+  },{parent:scene}) : null;
   const levels = new Set(geometry?.levels ?? []);
   const targets = region ? [...scene.tokens].filter(token =>
     token.actor && (!levels.size || levels.has(token.level)) && token.testInsideRegion(region))
