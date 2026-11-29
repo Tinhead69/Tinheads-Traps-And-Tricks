@@ -159,7 +159,7 @@ Hooks.once("init", () => {
   PoisonGas.events[TOKEN_MOVE_WITHIN] = onLanding("poisonGas", PoisonGas.events[TOKEN_MOVE_IN]);
 
   Object.assign(CONFIG.RegionBehavior.dataModels, { [FLOOR_PIT]: FloorPit, [dartWall]: DartWall, [poisonGas]: PoisonGas, [spellTrap]:SpellTrap });
-  Object.assign(CONFIG.RegionBehavior.typeLabels, { [FLOOR_PIT]: "Floor Pit", [dartWall]: "Dart Wall", [poisonGas]: "Poison Gas", [spellTrap]:"Spell Trap" });
+  Object.assign(CONFIG.RegionBehavior.typeLabels, { [FLOOR_PIT]: "Floor Pit", [dartWall]: "Dart Wall", [poisonGas]: "Poison Gas", [spellTrap]:"Spell Glyph" });
   Object.assign(CONFIG.RegionBehavior.typeIcons, { [FLOOR_PIT]: "fa-solid fa-square-caret-down", [dartWall]: "fa-solid fa-arrow-right", [poisonGas]: "fa-solid fa-cloud", [spellTrap]:"fa-solid fa-wand-sparkles" });
 });
 

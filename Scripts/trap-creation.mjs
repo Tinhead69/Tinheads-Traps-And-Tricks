@@ -129,7 +129,7 @@ const trapTypes = {
   spikedPit: { name: "Spiked Pit", behavior: FLOOR_PIT, description: "Avoid falling into the spiked pit." },
   dart: { name: "Dart Wall", behavior: `${ID}.dartWall`, description: "Avoid the dart volley." },
   poisonGas: { name: "Poison Gas", behavior: `${ID}.poisonGas`, description: "Draw the area that triggers the trap. The gas spreads from its center to the specified radius." },
-  spell: {name:"Spell Trap", behavior:`${ID}.spellTrap`, description:"Choose a spell, then draw the glyph’s trigger area."}
+  spell: {name:"Spell Glyph", behavior:`${ID}.spellTrap`, description:"Choose a spell, then draw the glyph’s trigger area."}
 };
 
 export async function createTrapDocuments(scene, bounds, type, level = null, settings = {}) {
@@ -175,7 +175,7 @@ export async function createTrapDocuments(scene, bounds, type, level = null, set
         if (!settings.effectShape) throw new Error("Place the spell’s effect area.");
         effectRegion = await createSpellEffectRegion(scene, level, settings.effectShape);
       }
-      spellEntry = await storePrivateSpell(settings.spell,settings.notes,settings.casterId);
+      spellEntry = await storePrivateSpell(settings.spell,settings.notes);
       if (!spellEntry) throw new Error("Foundry could not store the private spell.");
       system = {tileId:tile.uuid, activationMethod,
         payload:{journalId:spellEntry.id, area:settings.area, effectRegionId:effectRegion?.id ?? ""}};
@@ -218,7 +218,7 @@ export async function createTrapDocuments(scene, bounds, type, level = null, set
 
 export async function createSpellEffectRegion(scene, level, shape) {
   const [region] = await scene.createEmbeddedDocuments("Region", [{
-    name:"Spell Trap Effect", shapes:[shape], levels:level ? [level.id] : [],
+    name:"Spell Glyph Effect", shapes:[shape], levels:level ? [level.id] : [],
     visibility:CONST.REGION_VISIBILITY.GAMEMASTER
   }]);
   if (!region) throw new Error("Foundry could not create the spell effect region.");

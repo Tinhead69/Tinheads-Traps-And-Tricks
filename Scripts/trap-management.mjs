@@ -173,7 +173,7 @@ async function editSpellTrap(tile, behavior) {
     if (oldEntry) await oldEntry.delete();
     return;
   }
-  const {spell,area,activationMethod,notes,reposition,casterId} = choice;
+  const {spell,area,activationMethod,notes,reposition} = choice;
   const changedArea = !previous?.area || area.shape !== previous.area.shape || area.size !== previous.area.size
     || (area.shape === "line" && area.width !== previous.area.width);
   let region = area.shape === "none" ? null : oldRegion;
@@ -188,7 +188,7 @@ async function editSpellTrap(tile, behavior) {
   }
   let entry;
   try {
-    entry = await storePrivateSpell(spell,notes,casterId);
+    entry = await storePrivateSpell(spell,notes);
     if (!entry) throw new Error("Foundry could not store the private spell.");
     await updateSpellBehavior(behavior, activationMethod, {journalId:entry.id,area,effectRegionId:region?.id ?? ""});
   } catch (error) {
