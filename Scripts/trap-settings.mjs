@@ -25,7 +25,7 @@ export const ACTIVATION_METHODS = Object.freeze({
   pressurePlate: "Pressure plate",
   motionSensor: "Motion sensor"
 });
-export const GAS_WALL_RESTRICTION = Object.freeze({enabled:true, type:"move"});
+export const MOVEMENT_WALL_RESTRICTION = Object.freeze({enabled:true, type:"move"});
 
 export function requiresGroundContact(type, activationMethod) {
   return (activationMethod ?? (type === "pit" ? "pressurePlate" : "motionSensor")) === "pressurePlate";

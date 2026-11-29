@@ -1,4 +1,4 @@
-import { ACTIVATION_METHODS, GAS_WALL_RESTRICTION, SAVE_ABILITIES, creationSettings } from "./trap-settings.mjs";
+import { ACTIVATION_METHODS, MOVEMENT_WALL_RESTRICTION, SAVE_ABILITIES, creationSettings } from "./trap-settings.mjs";
 import { FLOOR_PIT, saveSnapshot } from "./tile-snapshot.mjs";
 import { configureSpellTrap, spellAreaShape, storePrivateSpell } from "./spell-trap.mjs";
 
@@ -204,7 +204,7 @@ export async function createTrapDocuments(scene, bounds, type, level = null, set
       const {x, y} = tile.shape.center;
       [cloudRegion] = await scene.createEmbeddedDocuments("Region", [{
         name: "Poison Gas Cloud",
-        restriction: {...GAS_WALL_RESTRICTION},
+        restriction: {...MOVEMENT_WALL_RESTRICTION},
         shapes: [{type:"circle", x, y, radius:cloudRadius, gridBased:false}],
         levels: level ? [level.id] : [],
         behaviors: [{name:"Poison Gas Cloud", type:behavior, system:{tileId:tile.uuid, areaRole:"cloud", ...save}}]

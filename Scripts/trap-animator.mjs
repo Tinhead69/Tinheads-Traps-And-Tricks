@@ -1,4 +1,4 @@
-import { ACTIVATION_METHODS, GAS_WALL_RESTRICTION, SAVE_ABILITIES, getSaveAbility, registerTrapSettings, requiresGroundContact, usesMidiQol } from "./trap-settings.mjs";
+import { ACTIVATION_METHODS, MOVEMENT_WALL_RESTRICTION, SAVE_ABILITIES, getSaveAbility, registerTrapSettings, requiresGroundContact, usesMidiQol } from "./trap-settings.mjs";
 import { proposeTrap, registerTrap } from "./trap-management.mjs";
 import { FLOOR_PIT, openFloorPit, sceneDocumentById } from "./tile-snapshot.mjs";
 import "./trap-creation.mjs";
@@ -240,10 +240,10 @@ async function constrainExistingGasRegions() {
   for (const scene of game.scenes) {
     const updates = [];
     for (const region of scene.regions) {
-      if (region.restriction?.enabled && region.restriction.type === GAS_WALL_RESTRICTION.type) continue;
+      if (region.restriction?.enabled && region.restriction.type === MOVEMENT_WALL_RESTRICTION.type) continue;
       const isGasArea = [...region.behaviors].some(behavior =>
         behavior.type === `${ID}.poisonGas` && behavior.system.areaRole !== "trigger");
-      if (isGasArea) updates.push({_id:region.id, restriction:{...GAS_WALL_RESTRICTION}});
+      if (isGasArea) updates.push({_id:region.id, restriction:{...MOVEMENT_WALL_RESTRICTION}});
     }
     if (updates.length) await scene.updateEmbeddedDocuments("Region", updates);
   }

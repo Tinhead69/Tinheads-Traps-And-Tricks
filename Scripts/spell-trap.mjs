@@ -1,4 +1,4 @@
-import { usesMidiQol } from "./trap-settings.mjs";
+import { MOVEMENT_WALL_RESTRICTION, usesMidiQol } from "./trap-settings.mjs";
 
 const escape = value => String(value ?? "").replace(/[&<>"']/g, character =>
   ({"&":"&amp;", "<":"&lt;", ">":"&gt;", '"':"&quot;", "'":"&#39;"})[character]);
@@ -63,6 +63,19 @@ export function spellEffectGeometry(payload, scene) {
   if (!legacy) return null;
   const {shapes,levels,elevation,restriction} = legacy.toObject();
   return {shapes,levels,elevation,restriction};
+}
+
+function constrainSpellGeometry(geometry, area) {
+  const constrained = foundry.utils.deepClone(geometry);
+  constrained.restriction = {...MOVEMENT_WALL_RESTRICTION};
+  const [shape] = constrained.shapes;
+  if (shape?.type !== "polygon" || shape.origin || !shape.points?.length) return constrained;
+  const points = shape.points;
+  if (area?.shape === "cone") shape.origin = {x:points[0],y:points[1]};
+  if (area?.shape === "line") shape.origin = {
+    x:(points[0]+points.at(-2))/2, y:(points[1]+points.at(-1))/2
+  };
+  return constrained;
 }
 
 export async function removeLegacySpellRegion(scene, region) {
@@ -293,7 +306,7 @@ export function spellAreaShape(area, origin, pointer, pixelsPerUnit) {
   if (area.shape === "circle") return {type:"circle",x,y,radius:size,gridBased:false};
   if (area.shape === "square") {
     const half = size / 2;
-    return {type:"polygon", points:[x-half,y-half,x+half,y-half,x+half,y+half,x-half,y+half]};
+    return {type:"polygon", origin:{x,y}, points:[x-half,y-half,x+half,y-half,x+half,y+half,x-half,y+half]};
   }
   const angle = Math.atan2(pointer.y-y,pointer.x-x);
   const along = (length,theta) => [x+length*Math.cos(theta),y+length*Math.sin(theta)];
@@ -301,14 +314,14 @@ export function spellAreaShape(area, origin, pointer, pixelsPerUnit) {
     const halfAngle = Math.atan(0.5);
     const points = [x,y];
     for (let i=0; i<=12; i++) points.push(...along(size,angle-halfAngle+2*halfAngle*i/12));
-    return {type:"polygon",points};
+    return {type:"polygon",origin:{x,y},points};
   }
   const halfWidth = area.width * pixelsPerUnit / 2;
   if (!(halfWidth > 0)) throw new Error("Enter a positive spell line width.");
   const [endX,endY] = along(size,angle);
   const dx = -Math.sin(angle)*halfWidth;
   const dy = Math.cos(angle)*halfWidth;
-  return {type:"polygon",points:[x+dx,y+dy,endX+dx,endY+dy,endX-dx,endY-dy,x-dx,y-dy]};
+  return {type:"polygon",origin:{x,y},points:[x+dx,y+dy,endX+dx,endY+dy,endX-dx,endY-dy,x-dx,y-dy]};
 }
 
 async function trapCaster() {
@@ -360,6 +373,7 @@ async function runSpellAutomation(spell, targets, geometry, scene) {
       ...foundry.utils.deepClone(geometry),name:spell.name,visibility:CONST.REGION_VISIBILITY.GAMEMASTER
     }]);
     if (!template) throw new Error("Foundry could not create the glyph’s Midi-QOL template.");
+    template.updateShapeConstraints({save:true});
   }
   const targetUuids = targets.map(token => token.uuid);
   const usage = {
@@ -408,11 +422,13 @@ export async function postSpellTrap({tile,tokens,action,behavior = null}) {
     || ![tile.id,tile.uuid].includes(behavior.system.tileId)) return ui.notifications.warn("The spell trap configuration is no longer available.");
   if (!spell) return ui.notifications.warn("This trap has no spell attached.");
   const scene = tile.parent;
-  const geometry = spellEffectGeometry(payload,scene);
-  if (effectRegionId && !geometry) return ui.notifications.warn("The glyph’s effect area is missing. Use Edit Trap to place it again.");
+  const storedGeometry = spellEffectGeometry(payload,scene);
+  if (effectRegionId && !storedGeometry) return ui.notifications.warn("The glyph’s effect area is missing. Use Edit Trap to place it again.");
+  const geometry = storedGeometry ? constrainSpellGeometry(storedGeometry,payload.area) : null;
   const region = geometry ? new CONFIG.Region.documentClass({
     ...foundry.utils.deepClone(geometry), name:spell.name || "Spell Glyph Effect"
   },{parent:scene}) : null;
+  region?.updateShapeConstraints();
   const levels = new Set(geometry?.levels ?? []);
   const targets = region ? [...scene.tokens].filter(token => {
     const levelId = token.level?.id ?? token.level;

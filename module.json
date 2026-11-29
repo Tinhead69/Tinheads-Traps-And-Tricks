@@ -2,7 +2,7 @@
   "id": "trap-animator",
   "title": "Trap Animator",
   "description": "Adds pits, dart walls, poison gas, and spell glyphs to Foundry's native Scene Regions.",
-  "version": "0.2.29",
+  "version": "0.2.30",
   "manifest": "https://raw.githubusercontent.com/Tinhead69/Tinheads-Traps-And-Tricks/main/module.json",
   "download": "https://github.com/Tinhead69/Tinheads-Traps-And-Tricks/archive/refs/heads/main.zip",
   "compatibility": {
