@@ -28,7 +28,7 @@ export const ACTIVATION_METHODS = Object.freeze({
 export const MOVEMENT_WALL_RESTRICTION = Object.freeze({enabled:true, type:"move"});
 
 export function requiresGroundContact(type, activationMethod) {
-  return (activationMethod ?? (["pit","slidingWall"].includes(type) ? "pressurePlate" : "motionSensor")) === "pressurePlate";
+  return (activationMethod ?? (["pit","slidingWall","swingingBlade"].includes(type) ? "pressurePlate" : "motionSensor")) === "pressurePlate";
 }
 export function getSaveAbility(value) {
   return Object.hasOwn(SAVE_ABILITIES, value) ? value : "dex";

@@ -10,6 +10,7 @@ const ID = "trap-animator";
 const DART_TEXTURE = `modules/${ID}/art/dart.svg`;
 const DEFAULT_SAVE_DC = 15;
 const DART_WIDTH_PIXELS = 96;
+const BLADE_DAMAGE = "2d6";
 const GAS_DURATION_ROUNDS = 3;
 
 Hooks.once("init", () => {
@@ -179,6 +180,30 @@ Hooks.once("init", () => {
     };
   }
 
+  const swingingBlade = `${ID}.swingingBlade`;
+  async function proposeBlade({data:{token,movement}}) {
+    if (!game.users.activeGM?.isSelf) return;
+    const tile = sceneDocumentById(this.scene.tiles,this.tileId);
+    if (tile) await proposeTrap({tile,tokens:[token],movement,type:"swingingBlade",settings:{
+      behaviorUuid:this.parent.uuid,activationMethod:this.activationMethod
+    }});
+  }
+  class SwingingBlade extends RegionBehaviorType {
+    static defineSchema() {
+      return {
+        tileId:tileField(),
+        activationMethod:activationField("pressurePlate"),
+        requestSave:new BooleanField({initial:true,label:"Request saving throw (D&D 5e)"}),
+        saveAbility:new StringField({initial:"dex",choices:SAVE_ABILITIES,label:"Saving throw ability"}),
+        saveDC:new NumberField({initial:DEFAULT_SAVE_DC,min:1,integer:true,label:"Save DC"})
+      };
+    }
+    static events = {
+      [TOKEN_MOVE_IN]:proposeBlade,
+      [TOKEN_MOVE_WITHIN]:onLanding("swingingBlade",proposeBlade)
+    };
+  }
+
   DartWall.events[TOKEN_MOVE_WITHIN] = onLanding("dart", DartWall.events[TOKEN_MOVE_IN]);
   PoisonGas.events[TOKEN_MOVE_WITHIN] = onLanding("poisonGas", PoisonGas.events[TOKEN_MOVE_IN]);
 
@@ -188,6 +213,9 @@ Hooks.once("init", () => {
   CONFIG.RegionBehavior.dataModels[SLIDING_WALL] = SlidingWall;
   CONFIG.RegionBehavior.typeLabels[SLIDING_WALL] = "Sliding Wall";
   CONFIG.RegionBehavior.typeIcons[SLIDING_WALL] = "fa-solid fa-bars-staggered";
+  CONFIG.RegionBehavior.dataModels[swingingBlade] = SwingingBlade;
+  CONFIG.RegionBehavior.typeLabels[swingingBlade] = "Swinging Blade";
+  CONFIG.RegionBehavior.typeIcons[swingingBlade] = "fa-solid fa-axe";
 });
 
 Hooks.once("setupTileActions", (tiles) => {
@@ -360,13 +388,13 @@ function getSaveDC(value) {
   return Number.isSafeInteger(dc) && dc > 0 ? dc : DEFAULT_SAVE_DC;
 }
 
-async function requestSavingThrow(token, dc, name = "Dart Wall", saveAbility = "dex") {
+async function requestSavingThrow(token, dc, name = "Dart Wall", saveAbility = "dex", damage = null) {
   const ability = getSaveAbility(saveAbility);
   const abilityName = SAVE_ABILITIES[ability];
   const actor = token.actor;
   if (!actor?.system.abilities?.[ability]) return;
   if (usesMidiQol()) {
-    await requestMidiSave(token, name, ability, dc);
+    await requestMidiSave(token, name, ability, dc, damage);
     return;
   }
   if (typeof actor.rollSavingThrow !== "function") return;
@@ -379,13 +407,14 @@ async function requestSavingThrow(token, dc, name = "Dart Wall", saveAbility = "
   await ChatMessage.create({
     speaker: ChatMessage.getSpeaker({ scene: token.parent, token, actor, alias: token.name }),
     content: `<p><strong>${name}</strong> &middot; Make a DC ${dc} ${abilityName} saving throw.</p>
+      ${damage ? `<p>On a failure, take ${damage.formula} ${damage.type} damage.</p>` : ""}
       <button type="button" data-trap-animator-save>Roll ${abilityName} Save</button>`,
     whisper,
     flags: { [ID]: { saveToken: token.uuid, saveDC: dc, saveAbility: ability } }
   });
 }
 
-async function requestMidiSave(token, name, ability, dc) {
+async function requestMidiSave(token, name, ability, dc, damage) {
   const midi = globalThis.MidiQOL;
   if (typeof midi?.completeActivityUse !== "function") {
     ui.notifications.warn("Trap Animator could not access Midi-QOL’s save workflow. Check the installed Midi-QOL version.");
@@ -398,7 +427,8 @@ async function requestMidiSave(token, name, ability, dc) {
       system:{activities:{[activityId]:{
         _id:activityId, name, type:"save",
         target:{affects:{type:"creature",count:"1"}},
-        save:{ability:[ability],dc:{calculation:"",formula:String(dc)}}
+        save:{ability:[ability],dc:{calculation:"",formula:String(dc)}},
+        ...(damage && {damage:{onSave:"none",parts:[{custom:{enabled:true,formula:damage.formula},types:[damage.type]}]}})
       }}}
     },{parent:token.actor});
     const activity = item.system.activities.get(activityId);
@@ -420,6 +450,11 @@ async function requestMidiSave(token, name, ability, dc) {
 
 async function playOnViewedScene(effect) {
   if (!canvas.ready || !effect || canvas.scene.id !== effect.sceneId) return;
+  if (effect.type === "swingingBlade") {
+    try { await playSwingingBlade(effect); }
+    catch (error) { console.error("Trap Animator | Blade animation failed",error); }
+    return;
+  }
   if (effect.type === "poisonGas") {
     try { await playGasCloud(effect); }
     catch (error) { console.error("Trap Animator | Gas animation failed", error); }
@@ -439,6 +474,37 @@ async function playOnViewedScene(effect) {
   playVolley(origin, target, canvas.dimensions.size, spread).catch((error) => {
     console.error("Trap Animator | Dart volley failed", error);
   });
+}
+
+async function playSwingingBlade({tileId,levels}) {
+  if (levels.length && !levels.includes(canvas.level?.id)) return;
+  const tile = canvas.scene.tiles.get(tileId);
+  if (!tile) return;
+  const {x,y} = tile.shape.center;
+  const wide = Math.abs(tile.width) >= Math.abs(tile.height);
+  const length = Math.max(Math.abs(tile.width),Math.abs(tile.height));
+  const breadth = Math.min(Math.abs(tile.width),Math.abs(tile.height));
+  if (!length || !breadth) return;
+  const root = new PIXI.Container();
+  root.position.set(x,y);
+  root.rotation = tile.rotation * Math.PI / 180 + (wide ? 0 : Math.PI/2);
+  root.eventMode = "none";
+  const mask = new PIXI.Graphics().beginFill(0xffffff).drawRect(-length/2,-breadth/2,length,breadth).endFill();
+  const blade = new PIXI.Graphics();
+  blade.lineStyle(2,0x353843).beginFill(0xb6c4d4)
+    .drawPolygon([-4,-breadth/2,5,-breadth/2,10,breadth/3,0,breadth/2,-10,breadth/3]).endFill();
+  blade.lineStyle(2,0xeef4ff).moveTo(1,-breadth/3).lineTo(4,breadth/4);
+  blade.x = -length/2;
+  blade.rotation = 0.35;
+  blade.mask = mask;
+  root.addChild(mask,blade);
+  try {
+    canvas.primary.addChild(root);
+    await foundry.canvas.animation.CanvasAnimation.animate([
+      {parent:blade,attribute:"x",to:length/2},
+      {parent:blade,attribute:"rotation",to:-0.35}
+    ],{duration:700,easing:foundry.canvas.animation.CanvasAnimation.easeInOutCosine});
+  } finally { if (!root.destroyed) root.destroy({children:true}); }
 }
 
 async function playGasCloud({tileId, regionIds}) {
@@ -614,6 +680,17 @@ registerTrap("poisonGas", async ({tile, action}) => {
 registerTrap("dart", triggerDartWall);
 registerTrap("spell", postSpellTrap);
 registerTrap("slidingWall", closeSlidingWall);
+registerTrap("swingingBlade", async ({tile,behavior,action}) => {
+  const region = behavior.region;
+  const levels = Array.from(region.levels ?? []);
+  const targets = [...region.tokens].filter(token => token.actor);
+  await publishTrapAnimation(tile,{type:"swingingBlade",levels});
+  const settings = action.data;
+  if (game.system.id === "dnd5e" && (settings.requestSave ?? true)) {
+    for (const token of targets) await requestSavingThrow(token,getSaveDC(settings.saveDC),"Swinging Blade",settings.saveAbility,
+      {formula:BLADE_DAMAGE,type:"slashing"});
+  }
+});
 registerTrap("pit", async ({tile,tokens,action}) => {
   if (!tile.getFlag(ID,"pitOpen")) await openFloorPit(tile, action.data.spikes ?? false);
   if (game.system.id === "dnd5e" && (action.data.requestSave ?? true)) {
