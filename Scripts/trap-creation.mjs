@@ -1,6 +1,7 @@
 import { ACTIVATION_METHODS, MOVEMENT_WALL_RESTRICTION, SAVE_ABILITIES, creationSettings } from "./trap-settings.mjs";
 import { FLOOR_PIT, saveSnapshot } from "./tile-snapshot.mjs";
 import { configureSpellTrap, spellAreaShape, storePrivateSpell } from "./spell-trap.mjs";
+import { SLIDING_WALL, parseBarrier } from "./sliding-wall.mjs";
 
 const ID = "trap-animator";
 let cancelPlacement;
@@ -40,6 +41,15 @@ async function createTrap() {
   ui.notifications.info("Drag the trap area on the map. Escape cancels placement.");
   const bounds = await drawTrapArea();
   if (!bounds || !canvas.ready || canvas.scene !== scene || canvas.level !== level) return;
+  if (type === "slidingWall") {
+    ui.notifications.info("Drag across the passage from the edge the wall should slide out of.");
+    const placement = await drawTrapArea((origin, pointer) => ({
+      type:"barrier", points:[origin.x,origin.y,pointer.x,pointer.y]
+    }));
+    if (!placement || !canvas.ready || canvas.scene !== scene || canvas.level !== level) return;
+    settings.barrier = parseBarrier(placement.points);
+    if (!settings.barrier) return ui.notifications.warn("Draw a wall with two different endpoints.");
+  }
   if (type === "spell" && settings.area.shape !== "none") {
     const center = {x:bounds.x+bounds.width/2, y:bounds.y+bounds.height/2};
     settings.effectShape = await placeSpellArea(settings.area, scene, center);
@@ -54,7 +64,7 @@ export function placeSpellArea(area, scene, tileCenter) {
   const pixelsPerUnit = scene.dimensions.size / scene.grid.distance;
   if (!Number.isFinite(pixelsPerUnit) || pixelsPerUnit <= 0) throw new Error("Set a positive scene grid distance before placing the spell area.");
   const centered = area.position === "tile";
-  if (centered && (area.shape === "circle" || area.shape === "square")) {
+  if (centered && (area.shape === "circle" || (area.shape === "square" && !area.edgeOrigin))) {
     return spellAreaShape(area, tileCenter, tileCenter, pixelsPerUnit);
   }
   ui.notifications.info(centered
@@ -111,7 +121,10 @@ export function drawTrapArea(makeSpellShape) {
       overlay.clear().lineStyle(2 / stage.scale.x, 0xffaa33, 1).beginFill(0xffaa33, 0.15);
       if (makeSpellShape) {
         const shape = makeSpellShape(origin, pointer);
-        if (shape.type === "circle") overlay.drawCircle(shape.x, shape.y, shape.radius);
+        if (shape.type === "barrier") {
+          const [x,y,endX,endY] = shape.points;
+          overlay.moveTo(x,y).lineTo(endX,endY);
+        } else if (shape.type === "circle") overlay.drawCircle(shape.x, shape.y, shape.radius);
         else overlay.drawPolygon(shape.points);
       } else {
         const area = areaAt(pointer);
@@ -136,16 +149,19 @@ const trapTypes = {
   spikedPit: { name: "Spiked Pit", behavior: FLOOR_PIT, description: "Avoid falling into the spiked pit." },
   dart: { name: "Dart Wall", behavior: `${ID}.dartWall`, description: "Avoid the dart volley." },
   poisonGas: { name: "Poison Gas", behavior: `${ID}.poisonGas`, description: "Draw the area that triggers the trap. The gas spreads from its center to the specified radius." },
-  spell: {name:"Spell Glyph", behavior:`${ID}.spellTrap`, description:"Choose a spell, then draw the glyph’s trigger area."}
+  spell: {name:"Spell Glyph", behavior:`${ID}.spellTrap`, description:"Choose a spell, then draw the glyph’s trigger area."},
+  slidingWall: {name:"Sliding Wall", behavior:SLIDING_WALL, description:"Draw the trigger area, then drag across the passage to place the barrier."}
 };
 
 export async function createTrapDocuments(scene, bounds, type, level = null, settings = {}) {
   if (!game.user.isGM) throw new Error("Only the GM can create traps.");
   if (!Object.hasOwn(trapTypes, type)) throw new Error("Choose a trap type.");
   const {name, behavior} = trapTypes[type];
-  const activationMethod = settings.activationMethod ?? (behavior === FLOOR_PIT ? "pressurePlate" : "motionSensor");
+  const activationMethod = settings.activationMethod ?? ([FLOOR_PIT,SLIDING_WALL].includes(behavior) ? "pressurePlate" : "motionSensor");
   if (!Object.hasOwn(ACTIVATION_METHODS, activationMethod) && !(type === "spell" && activationMethod === "manual")) throw new Error("Choose an activation method.");
   const save = creationSettings({saveAbility: type === "poisonGas" ? "con" : "dex", ...settings});
+  const barrier = type === "slidingWall" ? parseBarrier(settings.barrier) : null;
+  if (type === "slidingWall" && !barrier) throw new Error("Place the sliding wall barrier.");
   let cloudRadius;
   if (type === "poisonGas") {
     cloudRadius = Number(settings.gasRadius ?? 10) * scene.dimensions.size / scene.grid.distance;
@@ -185,7 +201,8 @@ export async function createTrapDocuments(scene, bounds, type, level = null, set
       system = {tileId:tile.uuid, activationMethod,
         payload:{journalId:spellEntry.id, area:settings.area,
           ...(settings.effectShape ? {effectGeometry:{shapes:[settings.effectShape],levels:level ? [level.id] : []}} : {})}};
-    } else if (type === "dart") system = {tileId:tile.uuid, wallId:"", activationMethod, ...save};
+    } else if (type === "slidingWall") system = {tileId:tile.uuid,barrier:barrier.join(","),activationMethod};
+    else if (type === "dart") system = {tileId:tile.uuid, wallId:"", activationMethod, ...save};
     else if (behavior === FLOOR_PIT) system = {tileId:tile.uuid, spikes:type === "spikedPit", activationMethod, ...save};
     else system = {tileId:tile.uuid, areaRole:"trigger", activationMethod, ...save};
     [region] = await scene.createEmbeddedDocuments("Region", [{
@@ -269,7 +286,10 @@ export function bindTrapConfiguration(element) {
     const chosen = Object.hasOwn(trapTypes, type.value);
     const showSettings = chosen && type.value !== "spell";
     fieldset.hidden = !showSettings; fieldset.disabled = !showSettings; fieldset.style.display = showSettings ? "" : "none";
-    ability.disabled = dc.disabled = !request.checked;
+    const wall = type.value === "slidingWall";
+    request.disabled = wall;
+    ability.disabled = dc.disabled = wall || !request.checked;
+    for (const input of [request,ability,dc]) input.closest(".form-group").hidden = wall;
     description.textContent = chosen ? trapTypes[type.value].description : "";
     const gas = type.value === "poisonGas";
     radiusField.hidden = radiusInput.disabled = !gas;
@@ -281,7 +301,7 @@ export function bindTrapConfiguration(element) {
   };
   type.addEventListener("change", () => {
     ability.value = type.value === "poisonGas" ? "con" : "dex";
-    method.value = Object.hasOwn(trapTypes, type.value) && trapTypes[type.value].behavior === FLOOR_PIT ? "pressurePlate" : "motionSensor";
+    method.value = Object.hasOwn(trapTypes, type.value) && [FLOOR_PIT,SLIDING_WALL].includes(trapTypes[type.value].behavior) ? "pressurePlate" : "motionSensor";
     update();
   });
   request.addEventListener("change",update);

@@ -15,6 +15,11 @@ const automationProviders = {
   "gambits-premades":"Gambit"
 };
 
+function isThunderwave(spell) {
+  return spell?.system?.identifier?.toLowerCase() === "thunderwave"
+    || /^thunderwave(?:\s*\(|$)/i.test(spell?.name?.trim() ?? "");
+}
+
 function automationProvider(item, packId) {
   const source = item._stats?.compendiumSource ?? item.flags?.core?.sourceId;
   const packageId = (packId ?? item.pack ?? source?.match(/^Compendium\.([^.]+)\./)?.[1])?.split(".")[0];
@@ -209,8 +214,9 @@ export function configureSpellTrap(existing = {}, {editing = false} = {}) {
         width.disabled = shape.value !== "line";
         root.querySelector("[data-spell-size]").style.display = size.disabled ? "none" : "";
         root.querySelector("[data-spell-width]").style.display = width.disabled ? "none" : "";
-        areaPosition.disabled = size.disabled;
-        root.querySelector("[data-area-position]").style.display = size.disabled ? "none" : "";
+        const fixedOrigin = shape.value === "square" && isThunderwave(spell);
+        areaPosition.disabled = size.disabled || fixedOrigin;
+        root.querySelector("[data-area-position]").style.display = areaPosition.disabled ? "none" : "";
         const position = root.querySelector("[data-spell-position]");
         if (position) position.hidden = size.disabled;
       };
@@ -290,8 +296,10 @@ export function configureSpellTrap(existing = {}, {editing = false} = {}) {
         if (!spell) throw new Error("Choose a spell first.");
         const {method,shape,size,width,notes,reposition,areaPosition} = button.form.elements;
         if (!button.form.reportValidity()) throw new Error("Enter valid area dimensions.");
+        const edgeOrigin = shape.value === "square" && isThunderwave(spell);
         return {spell, activationMethod:method.value, notes:notes.value.trim(), reposition:!!reposition?.checked,
-          area:{shape:shape.value, size:Number(size.value), width:Number(width.value), position:areaPosition.value}};
+          area:{shape:shape.value, size:Number(size.value), width:Number(width.value),
+            position:edgeOrigin ? "tile" : areaPosition.value, edgeOrigin}};
       }},
       ...(editing && spell ? [{action:"remove", label:"Remove Spell", callback:() => ({remove:true})}] : []),
       {action:"cancel", label:"Cancel", callback:() => null}
@@ -306,6 +314,17 @@ export function spellAreaShape(area, origin, pointer, pixelsPerUnit) {
   if (area.shape === "circle") return {type:"circle",x,y,radius:size,gridBased:false};
   if (area.shape === "square") {
     const half = size / 2;
+    if (area.edgeOrigin) {
+      const direction = Math.atan2(pointer.y-y,pointer.x-x);
+      const dx = Math.cos(direction) * size;
+      const dy = Math.sin(direction) * size;
+      const sideX = -Math.sin(direction) * half;
+      const sideY = Math.cos(direction) * half;
+      return {type:"polygon",origin:{x,y},points:[
+        x+sideX,y+sideY,x-sideX,y-sideY,
+        x+dx-sideX,y+dy-sideY,x+dx+sideX,y+dy+sideY
+      ]};
+    }
     return {type:"polygon", origin:{x,y}, points:[x-half,y-half,x+half,y-half,x+half,y+half,x-half,y+half]};
   }
   const angle = Math.atan2(pointer.y-y,pointer.x-x);

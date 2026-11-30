@@ -33,6 +33,7 @@ export function trapEntries(scene, level) {
       if (behavior.type === `${ID}.dartWall`) add(tile, "Dart Wall");
       if (behavior.type === `${ID}.poisonGas`) add(tile, "Poison Gas");
       if (behavior.type === `${ID}.spellTrap`) add(tile, "Spell Glyph");
+      if (behavior.type === `${ID}.slidingWall`) add(tile, "Sliding Wall");
     }
   }
   for (const tile of scene.tiles) {

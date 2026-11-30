@@ -4,6 +4,7 @@ import { FLOOR_PIT, openFloorPit, sceneDocumentById } from "./tile-snapshot.mjs"
 import "./trap-creation.mjs";
 import "./trap-markers.mjs";
 import { migrateSpellGlyphs, postSpellTrap, spellTrapPayload } from "./spell-trap.mjs";
+import { SLIDING_WALL, closeSlidingWall } from "./sliding-wall.mjs";
 
 const ID = "trap-animator";
 const DART_TEXTURE = `modules/${ID}/art/dart.svg`;
@@ -155,12 +156,38 @@ Hooks.once("init", () => {
     };
   }
 
+  async function proposeWall({data:{token,movement}}) {
+    if (!game.users.activeGM?.isSelf) return;
+    const tile = sceneDocumentById(this.scene.tiles,this.tileId);
+    if (tile) await proposeTrap({tile,tokens:[token],movement,type:"slidingWall",settings:{
+      behaviorUuid:this.parent.uuid,activationMethod:this.activationMethod
+    }});
+  }
+
+  class SlidingWall extends RegionBehaviorType {
+    static defineSchema() {
+      return {
+        tileId:tileField(),
+        barrier:new StringField({initial:"",label:"Barrier endpoints",hint:"Enter x1,y1,x2,y2 in scene pixels. The wall slides from the first endpoint."}),
+        activationMethod:activationField("pressurePlate")
+      };
+    }
+
+    static events = {
+      [TOKEN_MOVE_IN]:proposeWall,
+      [TOKEN_MOVE_WITHIN]:onLanding("slidingWall",proposeWall)
+    };
+  }
+
   DartWall.events[TOKEN_MOVE_WITHIN] = onLanding("dart", DartWall.events[TOKEN_MOVE_IN]);
   PoisonGas.events[TOKEN_MOVE_WITHIN] = onLanding("poisonGas", PoisonGas.events[TOKEN_MOVE_IN]);
 
   Object.assign(CONFIG.RegionBehavior.dataModels, { [FLOOR_PIT]: FloorPit, [dartWall]: DartWall, [poisonGas]: PoisonGas, [spellTrap]:SpellTrap });
   Object.assign(CONFIG.RegionBehavior.typeLabels, { [FLOOR_PIT]: "Floor Pit", [dartWall]: "Dart Wall", [poisonGas]: "Poison Gas", [spellTrap]:"Spell Glyph" });
   Object.assign(CONFIG.RegionBehavior.typeIcons, { [FLOOR_PIT]: "fa-solid fa-square-caret-down", [dartWall]: "fa-solid fa-arrow-right", [poisonGas]: "fa-solid fa-cloud", [spellTrap]:"fa-solid fa-wand-sparkles" });
+  CONFIG.RegionBehavior.dataModels[SLIDING_WALL] = SlidingWall;
+  CONFIG.RegionBehavior.typeLabels[SLIDING_WALL] = "Sliding Wall";
+  CONFIG.RegionBehavior.typeIcons[SLIDING_WALL] = "fa-solid fa-bars-staggered";
 });
 
 Hooks.once("setupTileActions", (tiles) => {
@@ -586,6 +613,7 @@ registerTrap("poisonGas", async ({tile, action}) => {
 
 registerTrap("dart", triggerDartWall);
 registerTrap("spell", postSpellTrap);
+registerTrap("slidingWall", closeSlidingWall);
 registerTrap("pit", async ({tile,tokens,action}) => {
   if (!tile.getFlag(ID,"pitOpen")) await openFloorPit(tile, action.data.spikes ?? false);
   if (game.system.id === "dnd5e" && (action.data.requestSave ?? true)) {
