@@ -1,8 +1,9 @@
 import { trapEntries } from "./trap-markers.mjs";
 import { requiresGroundContact } from "./trap-settings.mjs";
-import { placeSpellArea } from "./trap-creation.mjs";
+import { drawTrapArea, placeSpellArea } from "./trap-creation.mjs";
 import { configureSpellTrap, privateSpellEntry, removeLegacySpellRegion, spellEffectGeometry, spellTrapPayload, storePrivateSpell, updateSpellBehavior } from "./spell-trap.mjs";
 import { SLIDING_WALL, openSlidingWall, slidingWallIsClosed } from "./sliding-wall.mjs";
+import { SUMMONING_TRAP, configureSummoningTrap, resetSummoningTrap, summoningSettings, summoningState } from "./summoning-trap.mjs";
 const ID = "trap-animator";
 const handlers = new Map();
 const movements = new Map();
@@ -22,11 +23,12 @@ export async function proposeTrap({tile, tokens = [], type, settings = {}, movem
   if (!game.users.activeGM?.isSelf || tile.getFlag(ID, "disarmed")) return;
   if (type === "pit" && tile.getFlag(ID, "pitOpen")) return;
   if (type === "slidingWall" && slidingWallIsClosed(tile)) return;
+  if (type === "summoningTrap" && ![undefined,"ready"].includes(summoningState(tile))) return;
   const spellArea = type === "spell" && settings.area;
   if (type === "spell" && !spellArea && tokens.length !== 1) {
     return ui.notifications.warn("A creature-targeted spell glyph needs exactly one target token.");
   }
-  const sharedTrap = spellArea || type === "slidingWall" || type === "swingingBlade";
+  const sharedTrap = spellArea || ["slidingWall","swingingBlade","summoningTrap"].includes(type);
   const candidates = manual && sharedTrap && !tokens.length ? [null] : new Set(tokens);
   for (const token of candidates) {
     if (token && token.parent !== tile.parent) continue;
@@ -42,7 +44,7 @@ export async function proposeTrap({tile, tokens = [], type, settings = {}, movem
         return isGMMessage(m) && p?.key === key && p.state === "pending" && (p.generation ?? 0) === (tile.getFlag(ID,"disarmGeneration") ?? 0);
       });
       if (existing) continue;
-      const name = type === "swingingBlade" ? "Swinging Blade" : type === "slidingWall" ? "Sliding Wall" : type === "spell" ? settings.spellName : type === "poisonGas" ? "Poison Gas" : type === "dart" ? "Dart Wall" : settings.spikes ? "Spiked Pit" : "Pit Trap";
+      const name = type === "summoningTrap" ? "Summoning Trap" : type === "swingingBlade" ? "Swinging Blade" : type === "slidingWall" ? "Sliding Wall" : type === "spell" ? settings.spellName : type === "poisonGas" ? "Poison Gas" : type === "dart" ? "Dart Wall" : settings.spikes ? "Spiked Pit" : "Pit Trap";
       const proposal = {key, tile:tile.uuid, token:token?.uuid ?? null, type, settings, name, generation:tile.getFlag(ID,"disarmGeneration") ?? 0, state:"pending"};
       const message = await CONFIG.ChatMessage.documentClass.create({
         content: card(proposal, token?.name ?? "Manual activation"),
@@ -57,6 +59,7 @@ function card(p, name) {
   const description = p.type === "poisonGas"
     ? "Triggering releases gas into the entire region. Every token inside can be affected."
     : p.type === "swingingBlade" ? "Triggering sweeps the blade across the region and affects creatures inside."
+    : p.type === "summoningTrap" ? "Triggering summons creatures into the configured spawn area."
     : p.type === "spell" && p.settings.area ? "Triggering affects tokens inside the spell’s effect area."
     : "Entered or crossed the trap area. The GM decides when to resolve it.";
   return `<p><strong>${escape(p.name)}</strong> — ${escape(name)}</p><p>${description}</p>
@@ -72,8 +75,8 @@ export async function resolveTrap(message, decision) {
   try {
     const tile = await fromUuid(p.tile);
     const token = p.token ? await fromUuid(p.token) : null;
-    const sourceRequired = !["slidingWall","swingingBlade"].includes(p.type) && !(p.type === "spell" && p.settings.area);
-    const sourceName = token?.name ?? (p.type === "slidingWall" ? "Manual activation" : "Effect area");
+    const sourceRequired = !["slidingWall","swingingBlade","summoningTrap"].includes(p.type) && !(p.type === "spell" && p.settings.area);
+    const sourceName = token?.name ?? "Manual activation";
     let status = decision === "ignore" ? "Ignored" : "Triggered";
     if (decision === "trigger") {
       if (!tile || (sourceRequired && tile.parent !== token?.parent)) status = "Cancelled: tile or token removed";
@@ -136,6 +139,7 @@ function configurations(tile) {
     if (b.type === `${ID}.swingingBlade`) configs.push({behavior:b,type:"swingingBlade",settings:{
       behaviorUuid:b.uuid,requestSave:b.system.requestSave,saveDC:b.system.saveDC,saveAbility:b.system.saveAbility
     }});
+    if (b.type === SUMMONING_TRAP) configs.push({behavior:b,type:"summoningTrap",settings:{behaviorUuid:b.uuid}});
   }
   for (const a of tile.getFlag("monks-active-tiles","actions") ?? []) {
     if (a.action === `${ID}.pitTrap`) configs.push({type:"pit",settings:a.data ?? {}});
@@ -167,11 +171,30 @@ async function editTrap(tile) {
     if (!document) return;
   }
   if (document.type === `${ID}.spellTrap`) return editSpellTrap(tile, document);
+  if (document.type === SUMMONING_TRAP) return editSummoningTrap(tile, document);
   const sheet = document === tile
     ? tile.sheet
     : new foundry.applications.sheets.RegionBehaviorConfig({document});
   if (!sheet) return ui.notifications.warn("Foundry could not open the trap settings.");
   await sheet.render(true);
+}
+
+async function editSummoningTrap(tile, behavior) {
+  const scene = tile.parent;
+  const previous = behavior.system.summon ?? {};
+  const choice = await configureSummoningTrap({...previous,activationMethod:behavior.system.activationMethod});
+  if (!choice || scene.tiles.get(tile.id) !== tile) return;
+  let spawn = previous.spawn;
+  if (choice.reposition || !spawn) {
+    if (!canvas.ready || canvas.scene !== scene) return ui.notifications.warn("View the trap’s scene to place the spawn area.");
+    const level = canvas.level;
+    const levels = Array.from(behavior.region.levels ?? []);
+    if (levels.length && !levels.includes(level?.id)) return ui.notifications.warn("View the trap’s level to place the spawn area.");
+    ui.notifications.info("Draw the area where the creatures should appear.");
+    spawn = await drawTrapArea();
+    if (!spawn || !canvas.ready || canvas.scene !== scene || canvas.level !== level || scene.tiles.get(tile.id) !== tile) return;
+  }
+  await behavior.update({"system.summon":summoningSettings({...choice,spawn}),"system.activationMethod":choice.activationMethod});
 }
 
 async function editSpellTrap(tile, behavior) {
@@ -251,6 +274,8 @@ async function manageTrap(tile) {
         ? `<p>The passage is ${slidingWallIsClosed(tile) ? "closed. Reset Trap to reopen it." : "open. You can close it without selecting an actor."}</p>` : "";
       const bladeNote = configs.some(config => config.type === "swingingBlade")
         ? "<p>The blade affects tokens inside the sweep. You can trigger it without selecting an actor.</p>" : "";
+      const summonNote = configs.some(config => config.type === "summoningTrap")
+        ? "<p>You can summon without selecting an actor. Reset Trap cancels a queued summon or rearms a spent trap.</p>" : "";
       const buttons = [];
       if (!disarmed) {
         buttons.push({
@@ -264,7 +289,7 @@ async function manageTrap(tile) {
         : "<p>No eligible actors on this scene.</p>";
       const choice = await foundry.applications.api.DialogV2.wait({
         window:{title:"Manage Trap"}, rejectClose:false, buttons,
-        content:disarmed ? `<p>Disarmed. Use Reset Trap to arm it again.</p>${wallNote}` : `<p>Armed.</p>${gasNote}${spellNote}${wallNote}${bladeNote}${actorPicker}`
+        content:disarmed ? `<p>Disarmed. Use Reset Trap to arm it again.</p>${wallNote}` : `<p>Armed.</p>${gasNote}${spellNote}${wallNote}${bladeNote}${summonNote}${actorPicker}`
       });
       if (choice === "disarm") {
         await tile.update({
@@ -279,7 +304,7 @@ async function manageTrap(tile) {
         const tokens = [...tile.parent.tokens].filter(token => token.actor && choice.actorIds.has(token.actorId));
         const current = configurations(tile);
         const available = tokens.length ? current : current.filter(config =>
-          ["slidingWall","swingingBlade"].includes(config.type) || (config.type === "spell" && config.settings.area));
+          ["slidingWall","swingingBlade","summoningTrap"].includes(config.type) || (config.type === "spell" && config.settings.area));
         if (!available.length) return ui.notifications.warn(choice.actorIds.size ? "The selected actors have no tokens on this scene." : "Choose at least one affected actor.");
         for (const config of available) {
           if (config.type === "spell" && !config.settings.spellName) {
@@ -300,6 +325,7 @@ export async function resetTrap(tile) {
     [`flags.${ID}.disarmGeneration`]:(tile.getFlag(ID,"disarmGeneration") ?? 0) + 1
   });
   await openSlidingWall(tile);
+  await resetSummoningTrap(tile);
   // Retire pending cards immediately, so reset really clears the encounter.
   for (const message of game.messages) {
     const p = message.getFlag(ID,"proposal");

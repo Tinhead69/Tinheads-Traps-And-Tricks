@@ -5,6 +5,7 @@ import "./trap-creation.mjs";
 import "./trap-markers.mjs";
 import { migrateSpellGlyphs, postSpellTrap, spellTrapPayload } from "./spell-trap.mjs";
 import { SLIDING_WALL, closeSlidingWall } from "./sliding-wall.mjs";
+import { SUMMONING_TRAP, triggerSummoningTrap } from "./summoning-trap.mjs";
 
 const ID = "trap-animator";
 const DART_TEXTURE = `modules/${ID}/art/dart.svg`;
@@ -204,6 +205,27 @@ Hooks.once("init", () => {
     };
   }
 
+  async function proposeSummon({data:{token,movement}}) {
+    if (!game.users.activeGM?.isSelf) return;
+    const tile = sceneDocumentById(this.scene.tiles,this.tileId);
+    if (tile) await proposeTrap({tile,tokens:[token],movement,type:"summoningTrap",settings:{
+      behaviorUuid:this.parent.uuid,activationMethod:this.activationMethod
+    }});
+  }
+  class SummoningTrap extends RegionBehaviorType {
+    static defineSchema() {
+      return {
+        tileId:tileField(),
+        activationMethod:activationField("motionSensor"),
+        summon:new foundry.data.fields.ObjectField({initial:{}})
+      };
+    }
+    static events = {
+      [TOKEN_MOVE_IN]:proposeSummon,
+      [TOKEN_MOVE_WITHIN]:onLanding("summoningTrap",proposeSummon)
+    };
+  }
+
   DartWall.events[TOKEN_MOVE_WITHIN] = onLanding("dart", DartWall.events[TOKEN_MOVE_IN]);
   PoisonGas.events[TOKEN_MOVE_WITHIN] = onLanding("poisonGas", PoisonGas.events[TOKEN_MOVE_IN]);
 
@@ -216,6 +238,9 @@ Hooks.once("init", () => {
   CONFIG.RegionBehavior.dataModels[swingingBlade] = SwingingBlade;
   CONFIG.RegionBehavior.typeLabels[swingingBlade] = "Swinging Blade";
   CONFIG.RegionBehavior.typeIcons[swingingBlade] = "fa-solid fa-axe";
+  CONFIG.RegionBehavior.dataModels[SUMMONING_TRAP] = SummoningTrap;
+  CONFIG.RegionBehavior.typeLabels[SUMMONING_TRAP] = "Summoning Trap";
+  CONFIG.RegionBehavior.typeIcons[SUMMONING_TRAP] = "fa-solid fa-hat-wizard";
 });
 
 Hooks.once("setupTileActions", (tiles) => {
@@ -680,6 +705,7 @@ registerTrap("poisonGas", async ({tile, action}) => {
 registerTrap("dart", triggerDartWall);
 registerTrap("spell", postSpellTrap);
 registerTrap("slidingWall", closeSlidingWall);
+registerTrap("summoningTrap", triggerSummoningTrap);
 registerTrap("swingingBlade", async ({tile,behavior,action}) => {
   const region = behavior.region;
   const levels = Array.from(region.levels ?? []);

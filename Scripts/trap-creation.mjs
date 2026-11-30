@@ -2,6 +2,7 @@ import { ACTIVATION_METHODS, MOVEMENT_WALL_RESTRICTION, SAVE_ABILITIES, creation
 import { FLOOR_PIT, saveSnapshot } from "./tile-snapshot.mjs";
 import { configureSpellTrap, spellAreaShape, storePrivateSpell } from "./spell-trap.mjs";
 import { SLIDING_WALL, parseBarrier } from "./sliding-wall.mjs";
+import { SUMMONING_TRAP, configureSummoningTrap, summoningSettings } from "./summoning-trap.mjs";
 
 const ID = "trap-animator";
 let cancelPlacement;
@@ -37,10 +38,20 @@ async function createTrap() {
     if (!spellSettings || !canvas.ready || canvas.scene !== scene || canvas.level !== level) return;
     Object.assign(settings, spellSettings);
   }
+  if (type === "summoningTrap") {
+    const summon = await configureSummoningTrap();
+    if (!summon || !canvas.ready || canvas.scene !== scene || canvas.level !== level) return;
+    Object.assign(settings,{...summon,activationMethod:settings.activationMethod});
+  }
   canvas.tiles.activate();
   ui.notifications.info("Drag the trap area on the map. Escape cancels placement.");
   const bounds = await drawTrapArea();
   if (!bounds || !canvas.ready || canvas.scene !== scene || canvas.level !== level) return;
+  if (type === "summoningTrap") {
+    ui.notifications.info("Draw the area where the creatures should appear.");
+    settings.spawn = await drawTrapArea();
+    if (!settings.spawn || !canvas.ready || canvas.scene !== scene || canvas.level !== level) return;
+  }
   if (type === "slidingWall") {
     ui.notifications.info("Drag across the passage from the edge the wall should slide out of.");
     const placement = await drawTrapArea((origin, pointer) => ({
@@ -151,7 +162,8 @@ const trapTypes = {
   poisonGas: { name: "Poison Gas", behavior: `${ID}.poisonGas`, description: "Draw the area that triggers the trap. The gas spreads from its center to the specified radius." },
   spell: {name:"Spell Glyph", behavior:`${ID}.spellTrap`, description:"Choose a spell, then draw the glyph’s trigger area."},
   slidingWall: {name:"Sliding Wall", behavior:SLIDING_WALL, description:"Draw the trigger area, then drag across the passage to place the barrier."},
-  swingingBlade: {name:"Swinging Blade", behavior:`${ID}.swingingBlade`, description:"Draw the blade’s sweep. Creatures inside save against 2d6 slashing damage."}
+  swingingBlade: {name:"Swinging Blade", behavior:`${ID}.swingingBlade`, description:"Draw the blade’s sweep. Creatures inside save against 2d6 slashing damage."},
+  summoningTrap: {name:"Summoning Trap", behavior:SUMMONING_TRAP, description:"Choose a creature, then draw the trigger and the spawn area."}
 };
 
 export async function createTrapDocuments(scene, bounds, type, level = null, settings = {}) {
@@ -162,6 +174,7 @@ export async function createTrapDocuments(scene, bounds, type, level = null, set
   if (!Object.hasOwn(ACTIVATION_METHODS, activationMethod) && !(type === "spell" && activationMethod === "manual")) throw new Error("Choose an activation method.");
   const save = creationSettings({saveAbility: type === "poisonGas" ? "con" : "dex", ...settings});
   const barrier = type === "slidingWall" ? parseBarrier(settings.barrier) : null;
+  const summon = type === "summoningTrap" ? summoningSettings(settings) : null;
   if (type === "slidingWall" && !barrier) throw new Error("Place the sliding wall barrier.");
   let cloudRadius;
   if (type === "poisonGas") {
@@ -202,7 +215,8 @@ export async function createTrapDocuments(scene, bounds, type, level = null, set
       system = {tileId:tile.uuid, activationMethod,
         payload:{journalId:spellEntry.id, area:settings.area,
           ...(settings.effectShape ? {effectGeometry:{shapes:[settings.effectShape],levels:level ? [level.id] : []}} : {})}};
-    } else if (type === "slidingWall") system = {tileId:tile.uuid,barrier:barrier.join(","),activationMethod};
+    } else if (type === "summoningTrap") system = {tileId:tile.uuid,activationMethod,summon};
+    else if (type === "slidingWall") system = {tileId:tile.uuid,barrier:barrier.join(","),activationMethod};
     else if (type === "swingingBlade") system = {tileId:tile.uuid,activationMethod,...save};
     else if (type === "dart") system = {tileId:tile.uuid, wallId:"", activationMethod, ...save};
     else if (behavior === FLOOR_PIT) system = {tileId:tile.uuid, spikes:type === "spikedPit", activationMethod, ...save};
@@ -263,6 +277,7 @@ export function configureTrap() {
       const form = button.form;
       const type = form.elements.trapType.value;
       if (type === "spell") return {type, activationMethod:"motionSensor"};
+      if (type === "summoningTrap") return {type,activationMethod:form.elements.activationMethod.value};
       if (!form.reportValidity()) throw new Error("Choose a trap and enter a valid save DC.");
       const gasRadius = form.elements.gasRadius.valueAsNumber;
       if (type === "poisonGas" && !(gasRadius > 0)) throw new Error("Enter a positive gas radius.");
@@ -288,17 +303,17 @@ export function bindTrapConfiguration(element) {
     const chosen = Object.hasOwn(trapTypes, type.value);
     const showSettings = chosen && type.value !== "spell";
     fieldset.hidden = !showSettings; fieldset.disabled = !showSettings; fieldset.style.display = showSettings ? "" : "none";
-    const wall = type.value === "slidingWall";
-    request.disabled = wall;
-    ability.disabled = dc.disabled = wall || !request.checked;
-    for (const input of [request,ability,dc]) input.closest(".form-group").hidden = wall;
+    const usesSave = !["slidingWall","summoningTrap"].includes(type.value);
+    request.disabled = !usesSave;
+    ability.disabled = dc.disabled = !usesSave || !request.checked;
+    for (const input of [request,ability,dc]) input.closest(".form-group").hidden = !usesSave;
     description.textContent = chosen ? trapTypes[type.value].description : "";
     const gas = type.value === "poisonGas";
     radiusField.hidden = radiusInput.disabled = !gas;
     radiusField.style.display = gas ? "" : "none";
     if (draw) {
       draw.disabled = !chosen;
-      draw.textContent = type.value === "spell" ? "Choose Spell" : "Draw Trap Area";
+      draw.textContent = type.value === "spell" ? "Choose Spell" : type.value === "summoningTrap" ? "Choose Creature" : "Draw Trap Area";
     }
   };
   type.addEventListener("change", () => {
