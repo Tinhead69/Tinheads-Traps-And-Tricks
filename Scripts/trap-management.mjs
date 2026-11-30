@@ -303,6 +303,8 @@ function mapContextMenu(event) {
   closeMapMenu();
   if (!game.user.isGM || !canvas.ready) return;
   const point = canvas.canvasCoordinatesFromClient({x:event.clientX,y:event.clientY});
+  if (canvas.activeLayer === canvas.tokens && canvas.tokens.placeables.some(token =>
+    token.visible && token.bounds.contains(point.x,point.y))) return;
   const traps = trapEntries(canvas.scene,canvas.level).filter(entry => entry.tile.shape.testPoint(point));
   if (!traps.length) return;
   event.preventDefault(); event.stopPropagation();
