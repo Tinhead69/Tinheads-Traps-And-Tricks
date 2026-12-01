@@ -6,7 +6,7 @@ import "./trap-markers.mjs";
 import { migrateSpellGlyphs, postSpellTrap, spellTrapPayload } from "./spell-trap.mjs";
 import { SLIDING_WALL, closeSlidingWall } from "./sliding-wall.mjs";
 import { SUMMONING_TRAP, triggerSummoningTrap } from "./summoning-trap.mjs";
-import { playFreeJB2a, publishTrapAnimation } from "./trap-effects.mjs";
+import { playFreeJB2a, playLightningBolt, publishTrapAnimation } from "./trap-effects.mjs";
 
 const ID = "trap-animator";
 const DART_TEXTURE = `modules/${ID}/art/dart.svg`;
@@ -467,6 +467,11 @@ async function requestMidiSave(token, name, ability, dc, damage) {
 
 async function playOnViewedScene(effect) {
   if (!canvas.ready || !effect || canvas.scene.id !== effect.sceneId) return;
+  if (effect.type === "lightningBolt") {
+    try { await playLightningBolt(effect); }
+    catch (error) { console.error("Trap Animator | Lightning Bolt animation failed",error); }
+    return;
+  }
   if (effect.type === "jb2a") {
     try { await playFreeJB2a(effect); }
     catch (error) { console.error("Trap Animator | JB2A animation failed", error); }

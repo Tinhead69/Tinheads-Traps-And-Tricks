@@ -1,5 +1,5 @@
 import { MOVEMENT_WALL_RESTRICTION, usesMidiQol } from "./trap-settings.mjs";
-import { canPlayFreeJB2a, playGlyphWithAutomatedAnimations, publishTrapAnimation, spellTrapAnimation } from "./trap-effects.mjs";
+import { canPlayFreeJB2a, lightningBoltAnimation, playGlyphWithAutomatedAnimations, publishTrapAnimation, spellTrapAnimation } from "./trap-effects.mjs";
 
 const escape = value => String(value ?? "").replace(/[&<>"']/g, character =>
   ({"&":"&amp;", "<":"&lt;", ">":"&gt;", '"':"&quot;", "'":"&#39;"})[character]);
@@ -457,9 +457,13 @@ export async function postSpellTrap({tile,tokens,action,behavior = null}) {
   })
     : tokens[0]?.actor ? [tokens[0]] : [];
   if (!region && !targets.length) return ui.notifications.warn("This spell glyph needs one triggering token.");
-  const automatedVisual = await playGlyphWithAutomatedAnimations({tile,spell,tokens,targets,region});
-  if (!automatedVisual && canPlayFreeJB2a()) {
-    await publishTrapAnimation(tile,spellTrapAnimation(tile,spell,geometry,Array.from(behavior.parent?.levels ?? [])));
+  const visualLevels = Array.from(behavior.parent?.levels ?? []);
+  const lightning = (!payload.area?.shape || payload.area.shape === "line")
+    && lightningBoltAnimation(tile,spell,geometry,visualLevels);
+  if (lightning) {
+    await publishTrapAnimation(tile,lightning);
+  } else if (!await playGlyphWithAutomatedAnimations({tile,spell,tokens,targets,region}) && canPlayFreeJB2a()) {
+    await publishTrapAnimation(tile,spellTrapAnimation(tile,spell,geometry,visualLevels));
   }
   let automation;
   try { automation = await runSpellAutomation(spell,targets,geometry,scene); }
