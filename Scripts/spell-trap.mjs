@@ -385,6 +385,8 @@ async function runSpellAutomation(spell, targets, geometry, scene, {hideTemplate
   const useActivity = activities.length === 1 && typeof midi.completeActivityUse === "function";
   if (!useActivity && typeof midi.completeItemUse !== "function") return "api-unavailable";
   if (geometry && !targets.length && activities.every(activity => activity.save)) return "no-targets";
+  const isInstant = source.system.duration?.units === "inst"
+    || [source.system.identifier,source.name].some(value => value?.trim().toLowerCase() === "fireball");
   let template;
   if (geometry) {
     // Midi-QOL waits for an area template even with automatic template creation disabled.
@@ -394,7 +396,6 @@ async function runSpellAutomation(spell, targets, geometry, scene, {hideTemplate
       ...foundry.utils.deepClone(geometry),name:spell.name,visibility:hideTemplateOnMap ? LAYER : GAMEMASTER
     }]);
     if (!template) throw new Error("Foundry could not create the glyph’s Midi-QOL template.");
-    template.updateShapeConstraints({save:true});
   }
   const targetUuids = targets.map(token => token.uuid);
   const usage = {
@@ -422,15 +423,23 @@ async function runSpellAutomation(spell, targets, geometry, scene, {hideTemplate
   }) : null;
   let workflow;
   try {
+    template?.updateShapeConstraints({save:true});
     workflow = useActivity
       ? await midi.completeActivityUse(activities[0],usage,dialog,message)
       : await midi.completeItemUse(item,{...usage,chooseActivity:activities.length > 1},dialog,message);
   } finally {
     if (hook !== null) Hooks.off(hookName,hook);
+    if (template && (isInstant || !workflow || workflow.aborted || workflow.outcome === "invalid")
+      && scene.regions.get(template.id) === template) {
+      try { await template.delete(); }
+      catch (error) {
+        if (scene.regions.get(template.id) === template) {
+          console.warn("Trap Animator | Could not remove the temporary spell Region",error);
+        }
+      }
+    }
   }
   if (!workflow || (!useActivity && !workflow.activity)) return "unconfirmed";
-  if (template && (workflow.aborted || source.system.duration?.units === "inst")
-    && template.parent.regions.get(template.id) === template) await template.delete();
   if (workflow.outcome === "manualSaves") return "manual-saves";
   return !workflow.aborted && workflow.outcome !== "invalid" ? "complete" : "unconfirmed";
 }
