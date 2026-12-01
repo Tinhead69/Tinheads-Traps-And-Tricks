@@ -6,6 +6,7 @@ import "./trap-markers.mjs";
 import { migrateSpellGlyphs, postSpellTrap, spellTrapPayload } from "./spell-trap.mjs";
 import { SLIDING_WALL, closeSlidingWall } from "./sliding-wall.mjs";
 import { SUMMONING_TRAP, triggerSummoningTrap } from "./summoning-trap.mjs";
+import { playFreeJB2a, publishTrapAnimation } from "./trap-effects.mjs";
 
 const ID = "trap-animator";
 const DART_TEXTURE = `modules/${ID}/art/dart.svg`;
@@ -307,15 +308,6 @@ Hooks.on("updateTile", (tile, changes, _options, userId) => {
   void playOnViewedScene({...effect, sceneId:tile.parent.id,tileId:tile.id});
 });
 
-async function publishTrapAnimation(tile, effect) {
-  try {
-    await tile.setFlag(ID,"animation",{...effect,id:foundry.utils.randomID()});
-    await tile.unsetFlag(ID,"animation");
-  } catch (error) {
-    console.error("Trap Animator | Could not publish trap animation", error);
-  }
-}
-
 async function constrainExistingGasRegions() {
   for (const scene of game.scenes) {
     const updates = [];
@@ -475,6 +467,11 @@ async function requestMidiSave(token, name, ability, dc, damage) {
 
 async function playOnViewedScene(effect) {
   if (!canvas.ready || !effect || canvas.scene.id !== effect.sceneId) return;
+  if (effect.type === "jb2a") {
+    try { await playFreeJB2a(effect); }
+    catch (error) { console.error("Trap Animator | JB2A animation failed", error); }
+    return;
+  }
   if (effect.type === "swingingBlade") {
     try { await playSwingingBlade(effect); }
     catch (error) { console.error("Trap Animator | Blade animation failed",error); }

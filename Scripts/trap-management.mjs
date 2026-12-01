@@ -4,6 +4,7 @@ import { drawTrapArea, placeSpellArea } from "./trap-creation.mjs";
 import { configureSpellTrap, privateSpellEntry, removeLegacySpellRegion, spellEffectGeometry, spellTrapPayload, storePrivateSpell, updateSpellBehavior } from "./spell-trap.mjs";
 import { SLIDING_WALL, openSlidingWall, slidingWallIsClosed } from "./sliding-wall.mjs";
 import { SUMMONING_TRAP, configureSummoningTrap, resetSummoningTrap, summoningSettings, summoningState } from "./summoning-trap.mjs";
+import { canPlayFreeJB2a, isFreeJB2aVideo, publishTrapAnimation } from "./trap-effects.mjs";
 const ID = "trap-animator";
 const handlers = new Map();
 const movements = new Map();
@@ -96,6 +97,10 @@ export async function resolveTrap(message, decision) {
           const [{settings,behavior}] = candidates;
           // Claim before effects so reloads or repeated clicks cannot repeat the volley.
           await message.update({[`flags.${ID}.proposal.state`]:"resolved", content:`<p><strong>${escape(p.name)}</strong> — ${escape(sourceName)}: Triggered.</p>`});
+          const file = tile.getFlag(ID,"jb2aVideo");
+          if (canPlayFreeJB2a() && isFreeJB2aVideo(file)) {
+            await publishTrapAnimation(tile,{type:"jb2a",file,levels:Array.from(behavior?.parent?.levels ?? [])});
+          }
           status = await handlers.get(p.type)({tile,tokens:token ? [token] : [],behavior,action:{data:settings}}) ?? status;
         }
       }
@@ -283,13 +288,21 @@ async function manageTrap(tile) {
           callback:(_event, button) => ({actorIds:new Set(button.form.querySelector('multi-select[name="affected"]')?.value ?? [])})
         }, {action:"disarm", label:"Disarm"});
       }
-      buttons.push({action:"reset", label:"Reset Trap"}, {action:"cancel", label:"Cancel"});
+      buttons.push({action:"reset", label:"Reset Trap"}, {
+        action:"animation", label:"Save Animation",
+        callback:(_event, button) => ({video:button.form.querySelector('[name="jb2aVideo"]').value.trim()})
+      }, {action:"cancel", label:"Cancel"});
       const actorPicker = actorOptions
         ? `<div class="form-group"><label for="trap-affected-actors">Affected actors</label><multi-select id="trap-affected-actors" name="affected">${actorOptions}</multi-select></div>`
         : "<p>No eligible actors on this scene.</p>";
+      const animationPicker = `<div class="form-group"><label>Free JB2A animation</label>
+        <file-picker name="jb2aVideo" type="video" noupload value="${escape(tile.getFlag(ID,"jb2aVideo"))}"></file-picker>
+        <p class="hint">Choose a WebM under modules/JB2A_DnD5e in User Data. Clear it to remove the effect.</p></div>`;
+      const trapContent = disarmed ? `<p>Disarmed. Use Reset Trap to arm it again.</p>${wallNote}`
+        : `<p>Armed.</p>${gasNote}${spellNote}${wallNote}${bladeNote}${summonNote}${actorPicker}`;
       const choice = await foundry.applications.api.DialogV2.wait({
         window:{title:"Manage Trap"}, rejectClose:false, buttons,
-        content:disarmed ? `<p>Disarmed. Use Reset Trap to arm it again.</p>${wallNote}` : `<p>Armed.</p>${gasNote}${spellNote}${wallNote}${bladeNote}${summonNote}${actorPicker}`
+        content:trapContent + animationPicker
       });
       if (choice === "disarm") {
         await tile.update({
@@ -299,6 +312,12 @@ async function manageTrap(tile) {
         ui.notifications.info("Trap disarmed.");
       } else if (choice === "reset") {
         await resetTrap(tile);
+      } else if (typeof choice?.video === "string") {
+        if (choice.video && !isFreeJB2aVideo(choice.video)) {
+          return ui.notifications.warn("Choose a WebM from the free JB2A module (modules/JB2A_DnD5e).");
+        }
+        if (choice.video) await tile.setFlag(ID,"jb2aVideo",choice.video);
+        else await tile.unsetFlag(ID,"jb2aVideo");
       } else if (choice?.actorIds) {
         if (tile.getFlag(ID,"disarmed")) return ui.notifications.warn("Reset the trap before triggering it.");
         const tokens = [...tile.parent.tokens].filter(token => token.actor && choice.actorIds.has(token.actorId));

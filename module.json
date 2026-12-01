@@ -2,7 +2,7 @@
   "id": "trap-animator",
   "title": "Trap Animator",
   "description": "Adds mechanical and magical traps to Foundry's native Scene Regions.",
-  "version": "0.2.35",
+  "version": "0.2.36",
   "manifest": "https://raw.githubusercontent.com/Tinhead69/Tinheads-Traps-And-Tricks/main/module.json",
   "download": "https://github.com/Tinhead69/Tinheads-Traps-And-Tricks/archive/refs/heads/main.zip",
   "compatibility": {

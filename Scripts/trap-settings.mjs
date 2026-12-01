@@ -1,5 +1,6 @@
 const ID = "trap-animator";
 const MIDI_SETTING = "useMidiQol";
+const JB2A_SETTING = "useJb2a";
 
 export function registerTrapSettings() {
   game.settings.register(ID, MIDI_SETTING, {
@@ -10,6 +11,18 @@ export function registerTrapSettings() {
     type:Boolean,
     default:true
   });
+  game.settings.register(ID, JB2A_SETTING, {
+    name:"Use JB2A animations for traps",
+    hint:"Play configured free JB2A clips when traps trigger. Turning this off keeps your clip selections for later.",
+    scope:"world",
+    config:true,
+    type:Boolean,
+    default:true
+  });
+}
+
+export function usesJb2a() {
+  return game.settings.get(ID, JB2A_SETTING) === true;
 }
 
 export function usesMidiQol() {
