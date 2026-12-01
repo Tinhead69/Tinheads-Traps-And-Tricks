@@ -359,7 +359,7 @@ async function trapCaster() {
   return casterCreation;
 }
 
-async function runSpellAutomation(spell, targets, geometry, scene) {
+async function runSpellAutomation(spell, targets, geometry, scene, {hideTemplateOnMap = false} = {}) {
   if (!game.users.activeGM?.isSelf || !usesMidiQol()) return;
   const midi = globalThis.MidiQOL ?? game.modules.get("midi-qol")?.api;
   if (typeof midi?.completeActivityUse !== "function" && typeof midi?.completeItemUse !== "function") return "api-unavailable";
@@ -389,8 +389,9 @@ async function runSpellAutomation(spell, targets, geometry, scene) {
   if (geometry) {
     // Midi-QOL waits for an area template even with automatic template creation disabled.
     // Give it a per-cast Region so undo and spell macros can never remove the glyph's saved footprint.
+    const {LAYER,GAMEMASTER} = CONST.REGION_VISIBILITY;
     [template] = await scene.createEmbeddedDocuments("Region", [{
-      ...foundry.utils.deepClone(geometry),name:spell.name,visibility:CONST.REGION_VISIBILITY.GAMEMASTER
+      ...foundry.utils.deepClone(geometry),name:spell.name,visibility:hideTemplateOnMap ? LAYER : GAMEMASTER
     }]);
     if (!template) throw new Error("Foundry could not create the glyph’s Midi-QOL template.");
     template.updateShapeConstraints({save:true});
@@ -466,7 +467,7 @@ export async function postSpellTrap({tile,tokens,action,behavior = null}) {
     await publishTrapAnimation(tile,spellTrapAnimation(tile,spell,geometry,visualLevels));
   }
   let automation;
-  try { automation = await runSpellAutomation(spell,targets,geometry,scene); }
+  try { automation = await runSpellAutomation(spell,targets,geometry,scene,{hideTemplateOnMap:!!lightning}); }
   catch (error) {
     console.error("Trap Animator | Spell automation failed", error);
     automation = "unconfirmed";
