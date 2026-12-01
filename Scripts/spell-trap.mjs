@@ -1,4 +1,5 @@
 import { MOVEMENT_WALL_RESTRICTION, usesMidiQol } from "./trap-settings.mjs";
+import { canPlayFreeJB2a, playGlyphWithAutomatedAnimations, publishTrapAnimation, spellTrapAnimation } from "./trap-effects.mjs";
 
 const escape = value => String(value ?? "").replace(/[&<>"']/g, character =>
   ({"&":"&amp;", "<":"&lt;", ">":"&gt;", '"':"&quot;", "'":"&#39;"})[character]);
@@ -456,18 +457,23 @@ export async function postSpellTrap({tile,tokens,action,behavior = null}) {
   })
     : tokens[0]?.actor ? [tokens[0]] : [];
   if (!region && !targets.length) return ui.notifications.warn("This spell glyph needs one triggering token.");
+  const automatedVisual = await playGlyphWithAutomatedAnimations({tile,spell,tokens,targets,region});
+  if (!automatedVisual && canPlayFreeJB2a()) {
+    await publishTrapAnimation(tile,spellTrapAnimation(tile,spell,geometry,Array.from(behavior.parent?.levels ?? [])));
+  }
   let automation;
   try { automation = await runSpellAutomation(spell,targets,geometry,scene); }
   catch (error) {
     console.error("Trap Animator | Spell automation failed", error);
     automation = "unconfirmed";
   }
-  if (automation === "complete" && !notes) return;
+  if (automation === "complete" && !notes) return "Spell workflow completed";
   const description = spell.system?.description?.value ?? "";
   const content = await foundry.applications.ux.TextEditor.implementation.enrichHTML(description);
   const names = targets.map(token => escape(token.name)).join(", ") || "None";
   await CONFIG.ChatMessage.documentClass.create({
-    content:`<h3>${escape(spell.name)}</h3><p><strong>Targets:</strong> ${names}</p>${automation === "unconfirmed"
+    content:`<h3>${escape(spell.name)}</h3><p><strong>Targets:</strong> ${names}</p>${!automation
+      ? "<p>Resolve this spell manually. Midi-QOL automation is inactive for traps.</p>" : automation === "unconfirmed"
       ? "<p>Midi-QOL did not confirm completion. Check the workflow before applying the spell manually.</p>"
       : automation === "api-unavailable" ? "<p>Midi-QOL’s spell workflow API is unavailable.</p>"
       : automation === "no-activity" ? "<p>The saved spell has no usable activity for Midi-QOL.</p>"
@@ -477,5 +483,10 @@ export async function postSpellTrap({tile,tokens,action,behavior = null}) {
       : automation === "complete" ? "<p>Midi-QOL completed the spell workflow.</p>" : ""}${automation === "complete" ? "" : content}${notes ? `<p><strong>GM notes:</strong> ${escape(notes).replace(/\n/g,"<br>")}</p>` : ""}`,
     whisper:game.users.filter(user => user.isGM).map(user => user.id)
   });
+  if (automation === "complete") return "Spell workflow completed";
+  if (automation === "no-targets") return "No targets in the effect area";
+  if (automation === "manual-saves") return "Awaiting manual saves on the Midi-QOL spell card";
+  if (automation === "unconfirmed") return "Spell workflow unconfirmed. Check the spell card before retrying";
+  return "Manual spell resolution required. See the spell card";
 }
 

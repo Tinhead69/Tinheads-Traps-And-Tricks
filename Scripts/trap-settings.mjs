@@ -13,7 +13,7 @@ export function registerTrapSettings() {
   });
   game.settings.register(ID, JB2A_SETTING, {
     name:"Use JB2A animations for traps",
-    hint:"Play configured free JB2A clips when traps trigger. Turning this off keeps your clip selections for later.",
+    hint:"Play trap visuals, including Spell Glyph matches from Automated Animations when available. Turning this off keeps your clip selections for later.",
     scope:"world",
     config:true,
     type:Boolean,

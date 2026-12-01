@@ -4,7 +4,7 @@ import { drawTrapArea, placeSpellArea } from "./trap-creation.mjs";
 import { configureSpellTrap, privateSpellEntry, removeLegacySpellRegion, spellEffectGeometry, spellTrapPayload, storePrivateSpell, updateSpellBehavior } from "./spell-trap.mjs";
 import { SLIDING_WALL, openSlidingWall, slidingWallIsClosed } from "./sliding-wall.mjs";
 import { SUMMONING_TRAP, configureSummoningTrap, resetSummoningTrap, summoningSettings, summoningState } from "./summoning-trap.mjs";
-import { canPlayFreeJB2a, isFreeJB2aVideo, publishTrapAnimation } from "./trap-effects.mjs";
+import { canPlayFreeJB2a, isFreeJB2aVideo, publishTrapAnimation, trapJB2aVideo } from "./trap-effects.mjs";
 const ID = "trap-animator";
 const handlers = new Map();
 const movements = new Map();
@@ -68,8 +68,18 @@ function card(p, name) {
     <button type="button" data-trap-decision="ignore">Ignore</button>`;
 }
 
+async function updateTrapCard(message, content) {
+  if (!game.messages.has(message.id)) return;
+  try {
+    await message.update({[`flags.${ID}.proposal.state`]:"resolved",content});
+  } catch (error) {
+    if (game.messages.has(message.id)) throw error;
+  }
+}
+
 export async function resolveTrap(message, decision) {
-  if (!game.users.activeGM?.isSelf || !isGMMessage(message) || busy.has(message.id)) return;
+  if (!game.users.activeGM?.isSelf || game.messages.get(message.id) !== message
+    || !isGMMessage(message) || busy.has(message.id)) return;
   const p = message.getFlag(ID, "proposal");
   if (!p || p.state !== "pending" || !["trigger","ignore"].includes(decision)) return;
   busy.add(message.id);
@@ -78,6 +88,7 @@ export async function resolveTrap(message, decision) {
     const token = p.token ? await fromUuid(p.token) : null;
     const sourceRequired = !["slidingWall","swingingBlade","summoningTrap"].includes(p.type) && !(p.type === "spell" && p.settings.area);
     const sourceName = token?.name ?? "Manual activation";
+    const resultCard = status => `<p><strong>${escape(p.name)}</strong> — ${escape(sourceName)}: ${escape(status)}.</p>`;
     let status = decision === "ignore" ? "Ignored" : "Triggered";
     if (decision === "trigger") {
       if (!tile || (sourceRequired && tile.parent !== token?.parent)) status = "Cancelled: tile or token removed";
@@ -95,17 +106,19 @@ export async function resolveTrap(message, decision) {
             && (!p.settings?.behaviorUuid || p.settings.behaviorUuid === config.behavior?.uuid));
           if (candidates.length !== 1 || !handlers.has(p.type)) throw new Error("The trap configuration changed. Request a new confirmation.");
           const [{settings,behavior}] = candidates;
-          // Claim before effects so reloads or repeated clicks cannot repeat the volley.
-          await message.update({[`flags.${ID}.proposal.state`]:"resolved", content:`<p><strong>${escape(p.name)}</strong> — ${escape(sourceName)}: Triggered.</p>`});
-          const file = tile.getFlag(ID,"jb2aVideo");
-          if (canPlayFreeJB2a() && isFreeJB2aVideo(file)) {
+          // Persist the claim before effects when the card still exists. A deleted card
+          // cannot be clicked again, and the accepted confirmation can still resolve.
+          await updateTrapCard(message,resultCard(status));
+          const file = p.type !== "spell" && canPlayFreeJB2a() && trapJB2aVideo(tile,p.type);
+          if (file) {
             await publishTrapAnimation(tile,{type:"jb2a",file,levels:Array.from(behavior?.parent?.levels ?? [])});
           }
           status = await handlers.get(p.type)({tile,tokens:token ? [token] : [],behavior,action:{data:settings}}) ?? status;
+          if (status === "Triggered") return;
         }
       }
     }
-    await message.update({[`flags.${ID}.proposal.state`]:"resolved",content:`<p><strong>${escape(p.name)}</strong> — ${escape(sourceName)}: ${escape(status)}.</p>`});
+    await updateTrapCard(message,resultCard(status));
   } catch (error) {
     console.error("Trap Animator | GM decision failed",error);
     ui.notifications.error("Trap resolution failed. Check the console before triggering manually.");
@@ -297,7 +310,7 @@ async function manageTrap(tile) {
         : "<p>No eligible actors on this scene.</p>";
       const animationPicker = `<div class="form-group"><label>Free JB2A animation</label>
         <file-picker name="jb2aVideo" type="video" noupload value="${escape(tile.getFlag(ID,"jb2aVideo"))}"></file-picker>
-        <p class="hint">Choose a WebM under modules/JB2A_DnD5e in User Data. Clear it to remove the effect.</p></div>`;
+        <p class="hint">Leave blank to use the trap type’s default. Choose a WebM under modules/JB2A_DnD5e to override it.</p></div>`;
       const trapContent = disarmed ? `<p>Disarmed. Use Reset Trap to arm it again.</p>${wallNote}`
         : `<p>Armed.</p>${gasNote}${spellNote}${wallNote}${bladeNote}${summonNote}${actorPicker}`;
       const choice = await foundry.applications.api.DialogV2.wait({
