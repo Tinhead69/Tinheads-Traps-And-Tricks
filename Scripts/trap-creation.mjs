@@ -21,16 +21,6 @@ Hooks.on("getSceneControlButtons", controls => {
       ui.notifications.error(error.message || "Trap Animator could not create the trap.");
     })
   };
-  controls.tiles.tools.snapTrapAreas = {
-    name:"snapTrapAreas",
-    title:"Snap trap areas to grid (square grids)",
-    icon:"fa-solid fa-border-all",
-    order:controls.tiles.tools.createTrap.order + 1,
-    toggle:true,
-    visible:game.user.isGM,
-    active:game.settings.get(ID,"snapTrapAreas"),
-    onChange:(_event, active) => game.settings.set(ID,"snapTrapAreas",active)
-  };
 });
 
 Hooks.on("canvasTearDown", () => cancelPlacement?.());
@@ -54,7 +44,7 @@ async function createTrap() {
     Object.assign(settings,{...summon,activationMethod:settings.activationMethod});
   }
   canvas.tiles.activate();
-  if (game.settings.get(ID,"snapTrapAreas") && !canvas.grid.isSquare) {
+  if (verticesEnabled() && !canvas.grid.isSquare) {
     ui.notifications.warn("Trap snapping needs a square grid. Using freehand placement on this scene.");
   }
   ui.notifications.info(snapEnabled()
@@ -99,8 +89,12 @@ export function placeSpellArea(area, scene, tileCenter) {
   return drawTrapArea((origin, pointer) => spellAreaShape(area, centered ? tileCenter : origin, pointer, pixelsPerUnit));
 }
 
+function verticesEnabled() {
+  return ui.controls.controls.tiles?.tools.snap?.active === true;
+}
+
 function snapEnabled() {
-  return canvas.grid.isSquare && game.settings.get(ID,"snapTrapAreas");
+  return canvas.grid.isSquare && verticesEnabled();
 }
 
 function gridBounds(a,b,grid) {
