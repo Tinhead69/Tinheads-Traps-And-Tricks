@@ -1,3 +1,4 @@
+import { pitSettings, SPIKE_SAVES } from "./trap-cards.mjs";
 import { ACTIVATION_METHODS, MOVEMENT_WALL_RESTRICTION, SAVE_ABILITIES, creationSettings } from "./trap-settings.mjs";
 import { FLOOR_PIT, saveSnapshot } from "./tile-snapshot.mjs";
 import { configureSpellTrap, spellAreaShape, storePrivateSpell } from "./spell-trap.mjs";
@@ -259,7 +260,7 @@ export async function createTrapDocuments(scene, bounds, type, level = null, set
     else if (type === "slidingWall") system = {tileId:tile.uuid,barrier:barrier.join(","),activationMethod};
     else if (["swingingBlade","wallPress","fallingCeiling"].includes(type)) system = {tileId:tile.uuid,activationMethod,...save};
     else if (type === "dart") system = {tileId:tile.uuid, wallId:"", activationMethod, ...save};
-    else if (behavior === FLOOR_PIT) system = {tileId:tile.uuid, spikes:type === "spikedPit", activationMethod, ...save};
+    else if (behavior === FLOOR_PIT) system = {tileId:tile.uuid, spikes:type === "spikedPit", ...pitSettings(settings), activationMethod, ...save};
     else system = {tileId:tile.uuid, areaRole:"trigger", activationMethod, ...save};
     [region] = await scene.createEmbeddedDocuments("Region", [{
       name,
@@ -309,6 +310,12 @@ export function configureTrap() {
         <div class="form-group"><label>Request saving throw</label><input name="requestSave" type="checkbox" checked></div>
         <div class="form-group"><label>Ability</label><select name="saveAbility">${abilities}</select></div>
         <div class="form-group"><label>Save DC</label><input name="saveDC" type="number" value="15" min="1" step="1" required></div>
+        <div class="form-group" data-pit-depth><label>Pit depth (ft)</label><input name="pitDepth" type="number" required min="1" step="1" value="10"></div>
+        <fieldset data-spikes><legend>Spike effects</legend>
+          <div class="form-group"><label>Extra piercing damage</label><input name="spikeDamage" type="text" required value="2d6"></div>
+          <div class="form-group"><label>Spike save</label><select name="spikeSave">${Object.entries(SPIKE_SAVES).map(([key,label]) => `<option value="${key}">${label}</option>`).join("")}</select></div>
+          <div class="form-group"><label>Spike save DC</label><input name="spikeDC" type="number" min="1" step="1" required value="15"></div>
+        </fieldset>
       </fieldset>
       <div class="form-group" data-gas-radius hidden style="display:none">
         <label>Gas radius (scene distance units)</label><input name="gasRadius" type="number" value="10" min="0" step="any" required disabled>
@@ -322,7 +329,9 @@ export function configureTrap() {
       if (!form.reportValidity()) throw new Error("Choose a trap and enter a valid save DC.");
       const gasRadius = form.elements.gasRadius.valueAsNumber;
       if (type === "poisonGas" && !(gasRadius > 0)) throw new Error("Enter a positive gas radius.");
-      return {type, gasRadius, activationMethod:form.elements.activationMethod.value,...creationSettings({
+      const f = form.elements;
+      const pit = ["pit","spikedPit"].includes(type) ? pitSettings({pitDepth:f.pitDepth.value,spikeDamage:type === "spikedPit" ? f.spikeDamage.value : undefined,spikeSave:type === "spikedPit" ? f.spikeSave.value : "none",spikeDC:f.spikeDC.value}) : {};
+      return {type, ...pit, gasRadius, activationMethod:form.elements.activationMethod.value,...creationSettings({
         requestSave:form.elements.requestSave.checked,
         saveAbility:form.elements.saveAbility.value,saveDC:form.elements.saveDC.value
       })};
@@ -345,7 +354,19 @@ export function bindTrapConfiguration(element) {
   const radiusField = element.querySelector('[data-gas-radius]');
   const radiusInput = element.querySelector('[name="gasRadius"]');
   const method = element.querySelector('[name="activationMethod"]');
+  const depth = element.querySelector("[data-pit-depth]");
+  const spikes = element.querySelector("[data-spikes]");
+  const spikeSave = spikes.querySelector('[name="spikeSave"]');
+  const spikeDC = spikes.querySelector('[name="spikeDC"]');
   const update = () => {
+    const pit = ["pit","spikedPit"].includes(type.value);
+    depth.style.display = pit ? "" : "none";
+    depth.querySelector("input").disabled = !pit;
+    spikes.disabled = type.value !== "spikedPit";
+    spikes.style.display = spikes.disabled ? "none" : "";
+    spikeDC.disabled = spikeSave.value === "none";
+    spikeDC.closest(".form-group").style.display = spikeDC.disabled ? "none" : "";
+    request.closest(".form-group").querySelector("label").textContent = pit ? "Save to avoid falling" : "Request saving throw";
     const chosen = Object.hasOwn(trapTypes, type.value);
     const showSettings = chosen && type.value !== "spell";
     fieldset.hidden = !showSettings; fieldset.disabled = !showSettings; fieldset.style.display = showSettings ? "" : "none";
@@ -367,6 +388,7 @@ export function bindTrapConfiguration(element) {
     method.value = Object.hasOwn(trapTypes, type.value) && [FLOOR_PIT,SLIDING_WALL,`${ID}.swingingBlade`,`${ID}.wallPress`,`${ID}.fallingCeiling`].includes(trapTypes[type.value].behavior) ? "pressurePlate" : "motionSensor";
     update();
   });
+  spikeSave.addEventListener("change",update);
   request.addEventListener("change",update);
   update();
 }

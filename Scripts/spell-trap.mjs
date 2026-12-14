@@ -1,3 +1,4 @@
+import { trapCard } from "./trap-cards.mjs";
 import { MOVEMENT_WALL_RESTRICTION, usesMidiQol } from "./trap-settings.mjs";
 import { canPlayFreeJB2a, lightningBoltAnimation, playGlyphWithAutomatedAnimations, publishTrapAnimation, spellTrapAnimation } from "./trap-effects.mjs";
 
@@ -530,7 +531,7 @@ export async function postSpellTrap({tile,tokens,action,behavior = null,noActor}
   const content = await foundry.applications.ux.TextEditor.implementation.enrichHTML(description);
   const names = targets.map(token => escape(token.name)).join(", ") || "None";
   await CONFIG.ChatMessage.documentClass.create({
-    content:`<h3>${escape(spell.name)}</h3><p><strong>Targets:</strong> ${names}</p>${!automation
+    content:trapCard(spell.name,`<p><strong>Targets:</strong> ${names}</p>${!automation
       ? "<p>Resolve this spell manually. Midi-QOL automation is inactive for traps.</p>" : automation === "unconfirmed"
       ? "<p>Midi-QOL did not confirm completion. Check the workflow before applying the spell manually.</p>"
       : automation === "api-unavailable" ? "<p>Midi-QOL’s spell workflow API is unavailable.</p>"
@@ -538,7 +539,7 @@ export async function postSpellTrap({tile,tokens,action,behavior = null,noActor}
       : automation === "no-targets" ? "<p>No creatures were inside the glyph’s effect area, so no saves were requested.</p>"
       : automation === "manual-saves" ? "<p>Midi-QOL is set to handle saves manually. Use the save controls on its spell card.</p>"
       : automation === "provider-inactive" ? `<p>${automationProviders[automationProvider(spell)]} is inactive. Resolve this spell manually.</p>`
-      : automation === "complete" ? "<p>Midi-QOL completed the spell workflow.</p>" : ""}${automation === "complete" ? "" : content}${notes ? `<p><strong>GM notes:</strong> ${escape(notes).replace(/\n/g,"<br>")}</p>` : ""}`,
+      : automation === "complete" ? "<p>Midi-QOL completed the spell workflow.</p>" : ""}${automation === "complete" ? "" : content}${notes ? `<p><strong>GM notes:</strong> ${escape(notes).replace(/\n/g,"<br>")}</p>` : ""}`),
     whisper:game.users.filter(user => user.isGM).map(user => user.id)
   });
   if (automation === "complete") return "Spell workflow completed";

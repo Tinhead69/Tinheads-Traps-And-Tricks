@@ -1,3 +1,4 @@
+import { pitSettings, pitEffects, SPIKE_SAVES, trapCard } from "./trap-cards.mjs";
 import { ACTIVATION_METHODS, MOVEMENT_WALL_RESTRICTION, SAVE_ABILITIES, getSaveAbility, registerTrapSettings, requiresGroundContact, usesMidiQol } from "./trap-settings.mjs";
 import { proposeTrap, registerTrap } from "./trap-management.mjs";
 import { FLOOR_PIT, openFloorPit, sceneDocumentById } from "./tile-snapshot.mjs";
@@ -51,7 +52,7 @@ Hooks.once("init", () => {
     const tile = sceneDocumentById(this.scene.tiles, this.tileId);
     if (!tile) return;
     await proposeTrap({tile,tokens:[token],movement,type:"pit",
-      settings:{behaviorUuid:this.parent.uuid,spikes,requestSave,saveDC,saveAbility,activationMethod}});
+      settings:{behaviorUuid:this.parent.uuid,...pitSettings(this),spikes,requestSave,saveDC,saveAbility,activationMethod}});
   }
 
   class FloorPit extends RegionBehaviorType {
@@ -62,6 +63,10 @@ Hooks.once("init", () => {
         requestSave: new BooleanField({ initial: true, label: "Request saving throw (D&D 5e)" }),
         saveAbility: new StringField({ initial:"dex", choices:SAVE_ABILITIES, label:"Saving throw ability" }),
         saveDC: new NumberField({ initial: DEFAULT_SAVE_DC, min: 1, integer: true, label: "Save DC" }),
+        pitDepth:new NumberField({initial:10,min:1,integer:true,label:"Pit depth (ft)"}),
+        spikeDamage:new StringField({initial:"2d6",label:"Extra piercing damage",hint:"For spiked pits only. Example: 2d6 or 1d8+3.",validate:value=>{try {pitSettings({spikeDamage:value});return true;} catch {return false;}}}),
+        spikeSave:new StringField({initial:"none",choices:SPIKE_SAVES,label:"Spike save"}),
+        spikeDC:new NumberField({initial:15,min:1,integer:true,label:"Spike save DC",hint:"Used only when a spike save is selected."}),
         spikes: new BooleanField({
           initial: false, label: "Spiked pit", hint: "Reveal spikes when the pit opens."
         })
@@ -250,11 +255,31 @@ Hooks.once("init", () => {
   CONFIG.RegionBehavior.typeIcons[SUMMONING_TRAP] = "fa-solid fa-hat-wizard";
 });
 
+Hooks.on("renderRegionBehaviorConfig", (app,html) => {
+  if (app.document?.type !== FLOOR_PIT) return;
+  const field = name => html.querySelector('[name="system.'+name+'"]');
+  const spikes = field("spikes"), save = field("spikeSave");
+  if (!spikes || !save) return;
+  const refresh = () => {
+    for (const key of ["spikeSave","spikeDamage","spikeDC"]) {
+      const row = field(key)?.closest(".form-group");
+      if (row) row.style.display = spikes.checked && (key !== "spikeDC" || save.value !== "none") ? "" : "none";
+    }
+  };
+  spikes.addEventListener("change",refresh);
+  save.addEventListener("change",refresh);
+  refresh();
+});
+
 Hooks.once("setupTileActions", (tiles) => {
   tiles.registerTileGroup(ID, "Trap Animator");
   tiles.registerTileAction(ID, "pitTrap", {
     name: "Pit Trap",
     ctrls: [
+      {id:"pitDepth",name:"Pit depth (ft)",type:"number",min:1,step:1,defvalue:10},
+      {id:"spikeDamage",name:"Extra piercing damage",type:"text",defvalue:"2d6"},
+      {id:"spikeSave",name:"Spike save",type:"list",list:()=>SPIKE_SAVES,defvalue:"none"},
+      {id:"spikeDC",name:"Spike save DC (if applicable)",type:"number",min:1,step:1,defvalue:15},
       { id: "spikes", name: "Spiked pit", type: "checkbox", defvalue: false,
         help: "Reveal spikes when the captured floor cover opens." },
       { id:"activationMethod", name:"Activation method", type:"list", list:() => ACTIVATION_METHODS, defvalue:"pressurePlate" },
@@ -419,11 +444,12 @@ function getSaveDC(value) {
 
 async function requestSavingThrow(token, dc, name = "Dart Wall", saveAbility = "dex", damage = null) {
   const ability = getSaveAbility(saveAbility);
+  const parts = damage ? [damage].flat() : [];
   const abilityName = SAVE_ABILITIES[ability];
   const actor = token.actor;
   if (!actor?.system.abilities?.[ability]) return;
   if (usesMidiQol()) {
-    await requestMidiSave(token, name, ability, dc, damage);
+    await requestMidiSave(token, name, ability, dc, parts);
     return;
   }
   if (typeof actor.rollSavingThrow !== "function") return;
@@ -435,9 +461,8 @@ async function requestSavingThrow(token, dc, name = "Dart Wall", saveAbility = "
   const ChatMessage = CONFIG.ChatMessage.documentClass;
   await ChatMessage.create({
     speaker: ChatMessage.getSpeaker({ scene: token.parent, token, actor, alias: token.name }),
-    content: `<p><strong>${name}</strong> &middot; Make a DC ${dc} ${abilityName} saving throw.</p>
-      ${damage ? `<p>On a failure, take ${damage.formula} ${damage.type} damage.</p>` : ""}
-      <button type="button" data-trap-animator-save>Roll ${abilityName} Save</button>`,
+    content: trapCard(name, `<p>DC ${dc} ${abilityName} saving throw</p>${parts.length ? "<p>On failure, take " + parts.map(d=>d.formula+" "+d.type).join(" and ") + " damage.</p>" : ""}`,
+      `<button type="button" data-trap-animator-save>Roll ${abilityName} Save</button>`),
     whisper,
     flags: { [ID]: { saveToken: token.uuid, saveDC: dc, saveAbility: ability } }
   });
@@ -457,7 +482,7 @@ async function requestMidiSave(token, name, ability, dc, damage) {
         _id:activityId, name, type:"save",
         target:{affects:{type:"creature",count:"1"}},
         save:{ability:[ability],dc:{calculation:"",formula:String(dc)}},
-        ...(damage && {damage:{onSave:"none",parts:[{custom:{enabled:true,formula:damage.formula},types:[damage.type]}]}})
+        ...(damage.length && {damage:{onSave:"none",parts:damage.map(d=>({custom:{enabled:true,formula:d.formula},types:[d.type]}))}})
       }}}
     },{parent:token.actor});
     const activity = item.system.activities.get(activityId);
@@ -793,7 +818,19 @@ for (const [type,info] of Object.entries(areaTraps)) registerTrap(type, async ({
 });
 registerTrap("pit", async ({tile,tokens,action}) => {
   if (!tile.getFlag(ID,"pitOpen")) await openFloorPit(tile, action.data.spikes ?? false);
-  if (game.system.id === "dnd5e" && (action.data.requestSave ?? true)) {
-    for (const token of tokens) await requestSavingThrow(token,getSaveDC(action.data.saveDC),action.data.spikes ? "Spiked Pit" : "Pit Trap",action.data.saveAbility);
+  if (game.system.id !== "dnd5e") return;
+  const settings = action.data;
+  const effects = pitEffects(settings);
+  for (const token of tokens) {
+    if (settings.requestSave ?? true) {
+      await requestSavingThrow(token,getSaveDC(settings.saveDC),(settings.spikes ? "Spiked Pit" : "Pit Trap")+" · "+effects.pitDepth+" ft",settings.saveAbility,effects.damage);
+    } else if (effects.spike) {
+      await requestSavingThrow(token,effects.spikeDC,"Pit Spikes",effects.spikeSave,effects.spike);
+    }
   }
+});
+
+registerTrap("pitSpikeSave", async ({tokens,action}) => {
+  const effects = pitEffects(action.data);
+  if (effects.spike) await requestSavingThrow(tokens[0],effects.spikeDC,"Pit Spikes",effects.spikeSave,effects.spike);
 });

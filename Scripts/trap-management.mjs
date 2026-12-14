@@ -1,3 +1,4 @@
+import { pitSettings, pitEffects, trapCard } from "./trap-cards.mjs";
 import { trapEntries } from "./trap-markers.mjs";
 import { requiresGroundContact } from "./trap-settings.mjs";
 import { drawTrapArea, placeSpellArea } from "./trap-creation.mjs";
@@ -84,6 +85,7 @@ export async function proposeTrap({tile, tokens = [], type, settings = {}, movem
 }
 function card(p, name) {
   const description = p.noActor ? "Activate the trap without targeting creatures or requesting saves."
+    : p.type === "pit" ? pitEffects(p.settings).summary
     : p.type === "poisonGas"
     ? "Triggering releases gas into the entire region. Every token inside can be affected."
     : p.type === "wallPress" ? "Both walls close on all creatures inside the region."
@@ -92,9 +94,9 @@ function card(p, name) {
     : p.type === "summoningTrap" ? "Triggering summons creatures into the configured spawn area."
     : p.type === "spell" && p.settings.area ? "Triggering affects tokens inside the spell’s effect area."
     : "Entered or crossed the trap area. The GM decides when to resolve it.";
-  return `<p><strong>${escape(p.name)}</strong> — ${escape(name)}</p><p>${description}</p>
+  return trapCard(p.name,`<p><strong>${escape(name)}</strong></p><p>${description}</p>`,`
     <button type="button" data-trap-decision="trigger">Trigger Trap</button>
-    <button type="button" data-trap-decision="ignore">Ignore</button>`;
+    <button type="button" data-trap-decision="ignore">Ignore</button>`);
 }
 
 async function updateTrapCard(message, content) {
@@ -118,7 +120,9 @@ export async function resolveTrap(message, decision) {
     const token = p.token ? await fromUuid(p.token) : null;
     const sourceRequired = !p.noActor && (p.type !== "poisonGas" || !!p.token) && !["slidingWall","swingingBlade","wallPress","fallingCeiling","summoningTrap"].includes(p.type) && !(p.type === "spell" && p.settings.area);
     const sourceName = p.noActor ? "No actor" : token?.name ?? "Manual activation";
-    const resultCard = status => `<p><strong>${escape(p.name)}</strong> — ${escape(sourceName)}: ${escape(status)}.</p>`;
+    let pit;
+    const resultCard = (status, buttons="") => trapCard(p.name,
+      `<p><strong>${escape(sourceName)}</strong> · ${escape(status)}</p>${pit ? "<p>"+pit.summary+"</p>" : ""}`,buttons);
     let status = decision === "ignore" ? "Ignored" : "Triggered";
     if (decision === "trigger") {
       if (!tile || (sourceRequired && tile.parent !== token?.parent)) status = "Cancelled: tile or token removed";
@@ -136,6 +140,7 @@ export async function resolveTrap(message, decision) {
             && (!p.settings?.behaviorUuid || p.settings.behaviorUuid === config.behavior?.uuid));
           if (candidates.length !== 1 || !handlers.has(p.type)) throw new Error("The trap configuration changed. Request a new confirmation.");
           const [{settings,behavior}] = candidates;
+          if (p.type === "pit" && !p.noActor) pit = pitEffects(settings);
           // Claim synchronously before awaiting the document write or any effects.
           if (!game.users.activeGM?.isSelf) return;
           claimed = tile.uuid;
@@ -148,6 +153,12 @@ export async function resolveTrap(message, decision) {
             await publishTrapAnimation(tile,{type:"jb2a",file,levels:Array.from(behavior?.parent?.levels ?? [])});
           }
           status = await handlers.get(p.type)({tile,noActor:p.noActor === true,tokens:token ? [token] : [],behavior,action:{data:settings}}) ?? status;
+          if (pit?.spike && settings.requestSave !== false && token?.actor && game.system.id === "dnd5e" && game.messages.has(message.id)) {
+            await message.update({
+              [`flags.${ID}.spikePending`]:{...pitSettings(settings),spikes:true},
+              content:resultCard(status,'<button type="button" data-spike-save>Fell? Request spike save</button>')
+            });
+          }
           if (status === "Triggered") return;
         }
       }
@@ -164,6 +175,27 @@ export async function resolveTrap(message, decision) {
 }
 Hooks.on("renderChatMessageHTML", (message, html) => {
   if (!message.getFlag(ID,"proposal")) return;
+  const spike = html.querySelector("[data-spike-save]");
+  if (spike) {
+    spike.disabled = !game.users.activeGM?.isSelf || !isGMMessage(message);
+    spike.addEventListener("click",async () => {
+      const p = message.getFlag(ID,"proposal");
+      const settings = message.getFlag(ID,"spikePending");
+      if (!settings || !isGMMessage(message) || !game.users.activeGM?.isSelf || busy.has(message.id)) return;
+      busy.add(message.id);
+      spike.disabled = true;
+      try {
+        const tile = await fromUuid(p.tile);
+        const token = await fromUuid(p.token);
+        if (!tile || !token?.actor || tile.parent !== token.parent || !tile.getFlag(ID,"triggered")
+          || (tile.getFlag(ID,"disarmGeneration") ?? 0) !== p.generation)
+          return ui.notifications.warn("The trap was reset or the token is missing.");
+        await message.update({[`flags.${ID}.spikePending`]:null,
+          content:trapCard(p.name,`<p>${escape(token.name)} · Spike save requested</p><p>${pitEffects(settings).summary}</p>`)});
+        await handlers.get("pitSpikeSave")({tokens:[token],action:{data:settings}});
+      } finally { busy.delete(message.id); }
+    });
+  }
   for (const button of html.querySelectorAll("[data-trap-decision]")) {
     button.disabled = !isGMMessage(message) || !game.users.activeGM?.isSelf || message.getFlag(ID,"proposal").state !== "pending";
     button.addEventListener("click", async () => {
@@ -182,7 +214,7 @@ function configurations(tile) {
   const configs = [];
   for (const region of tile.parent.regions) for (const b of region.behaviors) {
     if (b.disabled || ![tile.id,tile.uuid].includes(b.system?.tileId)) continue;
-    if (b.type === `${ID}.floorPit`) configs.push({behavior:b,type:"pit",settings:{behaviorUuid:b.uuid,spikes:b.system.spikes,requestSave:b.system.requestSave,saveDC:b.system.saveDC,saveAbility:b.system.saveAbility}});
+    if (b.type === `${ID}.floorPit`) configs.push({behavior:b,type:"pit",settings:{behaviorUuid:b.uuid,...pitSettings(b.system),spikes:b.system.spikes,requestSave:b.system.requestSave,saveDC:b.system.saveDC,saveAbility:b.system.saveAbility}});
     if (b.type === `${ID}.dartWall`) configs.push({behavior:b,type:"dart",settings:{behaviorUuid:b.uuid,wall:b.system.wallId ? {id:b.system.wallId.includes(".") ? b.system.wallId : tile.parent.walls.get(b.system.wallId)?.uuid} : null,requestSave:b.system.requestSave,saveDC:b.system.saveDC,saveAbility:b.system.saveAbility}});
     if (b.type === `${ID}.poisonGas` && b.system.areaRole !== "cloud") configs.push({behavior:b,type:"poisonGas",settings:{behaviorUuid:b.uuid,requestSave:b.system.requestSave,saveDC:b.system.saveDC,saveAbility:b.system.saveAbility}});
     if (b.type === `${ID}.spellTrap`) configs.push({behavior:b,type:"spell",settings:{

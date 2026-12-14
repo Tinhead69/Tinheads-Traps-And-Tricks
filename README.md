@@ -47,7 +47,16 @@ The GM sees a thin amber outline around configured trap tiles on the viewed leve
 
 You can also set up an existing tile manually. Draw a Scene Region over it, add **Floor Pit**, paste the tile UUID into **Trigger tile ID or UUID**, and use **Capture Trap Base** on the tile’s right-click controls. Check **Spiked pit** in the behavior if wanted.
 
-Use **Recapture Trap Base** after changing the map artwork or moving, resizing, or rotating the tile. If you move the trap, move its region too. The pit visual follows the scene’s normal lighting and fog. Set the pit’s depth manually and resolve falls and damage at the table or with additional region behaviors. The spikes option changes the artwork.
+Use **Recapture Trap Base** after changing the map artwork or moving, resizing, or rotating the tile. If you move the trap, move its region too. The pit visual follows the scene’s normal lighting and fog. Set **Pit depth (ft)** when creating or editing a pit. The default is 10 ft. Each full 10 ft adds 1d6 bludgeoning damage, up to 20d6. The module does not change token elevation.
+
+### Resolve a spiked pit
+
+Set **Extra piercing damage** to a dice formula such as `2d6` (the default), `1d8+3`, or a fixed number. Choose **Spike save** separately from the save to avoid falling.
+
+- **No save** adds the piercing damage to the fall.
+- **An ability** shows the spike DC (default 15). A successful spike save prevents only the piercing damage. If the creature fails the initial save, click **Fell? Request spike save** on the GM result card. Skip that button if the creature avoided the fall. With the initial save disabled, the spike save is requested directly.
+
+The GM card lists depth and damage. Resolve damage manually when no save is requested or when using the module’s own save cards. With Midi-QOL enabled, damage tied to a save is passed to its workflow. Existing pits use the new defaults until edited.
 
 ### Use a pit with Monk’s Active Tile Triggers
 
