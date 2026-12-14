@@ -1,14 +1,155 @@
-To be done
+# Trap Animator
+
+Trap Animator adds **Floor Pit**, **Dart Wall**, and **Poison Gas** to Foundry’s native Scene Regions. With Monk’s Active Tile Triggers installed, **Pit Trap** and **Dart Wall** are also available in its **Trap Animator** action group.
+
+## Install
+
+1. Use Foundry VTT v14.
+2. Extract the ZIP into your Foundry user data directory’s `Data/modules` folder. The manifest should end up at `Data/modules/trap-animator/module.json`.
+3. Restart Foundry if it was running. Launch your world and enable **Trap Animator** under **Game Settings → Manage Modules**.
+
+## Automatic free JB2A animations (0.2.37)
+
+Enable **JB2A Free Content** (`JB2A_DnD5e`) and **Sequencer** in your world. Existing and newly placed traps automatically get a free clip based on the trap type. It plays once at the center of the tile when the GM confirms **Trigger Trap**, alongside the built-in effects.
+
+To choose a different clip, right-click the tile on the **Tiles** layer and open **Manage Trap**. Under **Free JB2A animation**, select a `.webm` from **User Data → modules → JB2A_DnD5e** and click **Save Animation**. Clearing the field and saving restores the automatic default.
+
+**Spell Glyphs** show a blue rune at the glyph tile by default. As of 0.2.40, Fireball glyphs with a circular effect area play the free JB2A explosion at the center of that area. Trap Animator starts this animation directly through Sequencer, independently of the cast workflow. A saved clip override plays at the glyph tile.
+
+As of 0.2.41, an active **Automated Animations** module can play its matching spell visual for a Spell Glyph. Trap Animator passes the saved spell, the glyph’s effect Region, and the affected tokens. Visuals that use a source token originate from the triggering token, or the first affected token for manual activation without a selected token. A saved clip override takes precedence. When the module or a source token is unavailable, or the API declines the animation, Trap Animator uses its free JB2A default if available.
+
+As of 0.2.42, **Lightning Bolt** glyphs with a saved line area use a built-in blue-white bolt that crackles from the start of the line to its far end. A saved clip takes precedence. The built-in visual is independent of the JB2A setting and follows the drawn line. Spell targeting uses the wall-constrained effect area.
+
+As of 0.2.43, the temporary Midi-QOL Region for the built-in Lightning Bolt is visible only on the **Regions** layer. Draw the spell line once during setup. Triggering the glyph during normal map play shows the bolt without the template outline.
+
+As of 0.2.44, Fireball and other instantaneous spells remove their temporary Midi-QOL Region when the workflow returns. Failed or aborted workflows also clean up their temporary Region. The glyph keeps its saved spell area for the next activation.
+
+To toggle playback for the whole world, go to **Game Settings → Configure Settings → Trap Animator → Use JB2A animations for traps**. It is enabled by default. Turning it off keeps your clip selections for when you turn it back on.
+
+## Place a trap on the grid
+
+On the **Tiles** toolbar, turn on **Snap to Vertices** before opening **Create Trap**. Once the module asks you to draw the trigger area, choose its size on the map.
+
+- **One square** — Click anywhere inside the square. On a 5 ft grid, this places a 5 ft × 5 ft trap.
+- **Larger trap** — Start in the top-left square and drag down and right. The top-left corner stays fixed while the opposite corner snaps to the nearest grid intersection. Release the mouse when the preview matches the size you want.
+
+Press **Escape** to cancel placement. For a freehand rectangle, turn off **Snap to Vertices** and drag. Hex and gridless scenes always use freehand placement. Snapping also applies to summoning areas. You can still aim spells and position sliding wall endpoints freely.
+
+## Place a floor pit
+
+1. As GM, select the **Tiles** layer and click the skull icon labelled **Create Trap**.
+2. Choose **Pit Trap** or **Spiked Pit** from the dropdown. Set the saving throw ability and DC, then click **Draw Trap Area** and [place the trigger area](#place-a-trap-on-the-grid).
+3. With a GM connected, move a token into the new region. The GM receives a private confirmation card. Choose **Trigger Trap** to open the pit and request a Dexterity save, or **Ignore**.
+
+The tool creates the transparent tile, captures the floor beneath it, and creates a matching Scene Region on the currently viewed level. The capture leaves out tokens, the grid, lighting, and fog. The pit stays open across reloads. Right-click its tile on the Tiles layer, then use **Manage Trap** (skull icon) to disarm, rearm, manually trigger, show, or hide it. Rearming closes an open pit.
+
+The GM sees a thin amber outline around configured trap tiles on the viewed level. Hovering over an outlined tile shows the trap type. Players see the visible effects when a trap activates. The outline and hover label are GM-only.
+
+You can also set up an existing tile manually. Draw a Scene Region over it, add **Floor Pit**, paste the tile UUID into **Trigger tile ID or UUID**, and use **Capture Trap Base** on the tile’s right-click controls. Check **Spiked pit** in the behavior if wanted.
+
+Use **Recapture Trap Base** after changing the map artwork or moving, resizing, or rotating the tile. If you move the trap, move its region too. The pit visual follows the scene’s normal lighting and fog. Set the pit’s depth manually and resolve falls and damage at the table or with additional region behaviors. The spikes option changes the artwork.
+
+### Use a pit with Monk’s Active Tile Triggers
+
+1. On the trap tile, open **Triggers → Setup**, enable **Active**, and select **Enter**. Set **Min. Required to Trigger** to 0.
+2. Under **Actions**, add **Trap Animator → Pit Trap**. Optionally enable **Spiked pit**, then click **Update Tile**.
+3. Right-click the unlocked tile and use **Capture Trap Base** to capture the floor cover.
+4. Move a token into the tile to send the GM a confirmation card. Right-click the tile and use **Reset Floor Pit** to close it again.
+
+Choose one entry trigger for each pit. A pit configured through Monk’s uses that tile as its floor cover and trigger area.
+
+## Place a dart wall
+
+1. On the **Tiles** layer, click **Create Trap**, choose **Dart Wall** from the dropdown, set the saving throw ability and DC, then click **Draw Trap Area** and [place the trigger area](#place-a-trap-on-the-grid).
+2. Open the new region’s **Dart Wall** behavior to set its save DC or **Launch wall ID or UUID**. With no wall selected, the volley starts at the midpoint of the tile’s left edge.
+3. With a GM connected, move a token into the region. The GM receives **Trigger Trap** and **Ignore** choices. After confirmation and movement finishes, darts aim at the token’s current center. In D&D 5e, the GM and the triggering actor’s owners receive a private **Roll Dexterity Save** button that opens the native save dialog. The default save DC is 15.
+
+If you use Monk’s Active Tile Triggers 14.01 or later, you can also use its existing **Trap Animator → Dart Wall** action. Use one trigger per trap to avoid a double volley.
+
+### Poison Gas
+
+Foundry clips the cloud Region to movement-blocking walls and closed doors. Open doors allow the gas through within its radius. This applies to both the initial saves and end-of-turn saves. The active GM’s client applies the same wall restriction to existing cloud Regions when the world loads. Older traps with a single combined Region have that Region clipped, so recreate them if you need a separate trigger footprint.
+
+Use **Activation method** when creating a trap or editing its trigger Region behavior. **Pressure plate** requires a token at the trigger tile’s elevation. This is the default for pits and spiked pits. **Motion sensor** also detects elevated tokens moving into the Region and is the default for dart walls and poison gas. The GM can trigger either method manually. A poison gas trap’s activation method controls its trigger. Once released, the cloud affects tokens in its own Region.
+
+On the **Tiles** layer, click **Create Trap**, select **Poison Gas**, set **Gas radius** in scene distance units, and draw the trigger area. The gas covers a separate circular region centered on the trigger tile. The default radius is 10 scene units. To resize it later, edit the circle in the **Poison Gas Cloud** region. Gas traps created before the radius setting retain their combined region. The default D&D 5e save is Constitution DC 15. When a token enters or the GM requests manual activation, the GM gets one confirmation card for the trap. When the GM triggers it, every token inside the region saves immediately. In combat, the cloud remains active for the activation round and the next two rounds. Combatants ending their turns inside the region save while it is active. Outside combat, each activation prompts only the initial area saves. Disarming or resetting the trap clears the active cloud. The GM adjudicates the effect of each failed save.
+
+## GM control (0.2.5)
+
+As of 0.2.39, a GM confirmation accepted while the card is present can finish even if the card is deleted during activation. Spell Glyph confirmations report whether the workflow completed, needs manual resolution, or could not be confirmed.
+
+Every trap fires once per reset. When the active GM confirms **Trigger Trap**, the tile is marked **Triggered** and any other pending confirmations for that tile are cancelled. Movement and manual activation, including **No actor**, cannot fire it again until the GM uses **Reset Trap**. The triggered state survives a reload. **Ignore** leaves the trap armed.
+
+An existing gas cloud continues for its normal duration and a queued summon can still appear. Resetting clears the cloud or cancels a pending summon. Separate trap tiles work independently.
+
+Right-click a trap tile and choose **Manage Trap** to check its state. Armed traps offer **Trigger Manually** and **Disarm**. Use **Reset Trap** to rearm a triggered or disarmed trap.
+
+Pit and dart saves default to Dexterity DC 15. Region behaviors and Monk actions expose the DC and request-save option. Movement is not paused; damage and conditions remain GM-resolved, and no elevation changes are applied. A failed save does not stop movement. Configure one entry mechanism per trap (Regions or Monk’s).
+
+Right-click the trap area directly on the map (any layer) for **Reset Trap** or **Manage Trap**. Reset closes an open pit, rearms the trap, and retires pending GM cards. It preserves Show/Hide state. Overlapping traps each have their own named menu section. Right-clicking outside traps retains normal map controls.
+
+In **Game Settings → Configure Settings → Module Settings → Trap Animator**, **Use Midi-QOL for traps** is on by default. With the option enabled and Midi-QOL active, pit, dart wall, and poison gas saves use its workflow and save-prompt settings. Otherwise, Trap Animator sends its own save request to the GM and the target’s owners and uses GM resolution cards for spell traps.
+
+## Spell Glyphs
+
+Choose **Create Trap → Spell Glyph**, then drop a spell from a compendium or the world Items directory. You can also search both sources by name. The trap stores its spell copy and notes in a GM-only journal. Existing spell glyphs move that data to a private journal when the active GM loads the world.
+
+### Place the spell template
+
+The **trigger area** determines where a creature can set off the glyph. The **spell template** determines where the spell takes effect. Place the trigger first, then aim the spell.
+
+1. Choose **Motion sensor**, **Pressure plate** or **Manual only**. Check the effect shape and dimensions filled in from the spell.
+2. Choose an **Area origin**. For Lightning Bolt, select **Line** and check its length and width.
+3. Click **Continue** and [place the trigger area](#place-a-trap-on-the-grid).
+4. Place the template using the instructions below. Press **Escape** to cancel placement.
+
+| Effect | Start at glyph centre | Pick a point |
+| --- | --- | --- |
+| Line, including Lightning Bolt | Move the pointer to preview the direction from the glyph. Click to confirm. | Click the starting point, move the pointer to aim, then click again. You can also drag from the starting point and release. |
+| Cone | Click in the direction the cone should face. | Drag from the cone’s tip and release to confirm. |
+| Circle or centred square | The template centres on the glyph automatically. | Click the desired centre on the map. |
+
+**Thunderwave** uses the glyph as the midpoint of one edge. Click in the direction it should extend. Spells targeting only the triggering token need no template.
+
+**To redirect an existing Lightning Bolt**, right-click the glyph and choose **Edit Trap**. Check **Reposition effect area**, click **Save Spell Glyph**, then aim on the map. The glyph reuses that direction each time it fires.
+
+### Resolve a spell glyph
+
+When the GM confirms activation, Midi-QOL runs a usable spell activity from the saved copy without spending spell slots or resources. Trap Animator uses a shared GM-only **Spell Glyph** actor behind the scenes. Its default spellcasting stats are DC 15 and +7 to hit when the spell uses the caster’s stats. A targeted spell uses the triggering token. An area spell uses the geometry saved on the glyph, and Midi-QOL gets a separate template for each cast. When the active GM loads the world, existing glyphs move their geometry onto the glyph and discard the old module-created effect Region if it is unused and has no behaviors. With multiple usable activities, Midi-QOL can prompt the GM to choose one. Traps without supported automation use a private GM resolution card. If automation does not confirm completion, check its workflow before applying the spell manually.
+
+Movement-blocking walls and closed doors clip a glyph’s effect area at activation. Open doors allow the effect through within its configured area. Target selection and the Midi-QOL template use that same wall restriction.
+
+A **★** in the spell picker identifies recognized automation and labels it **CPR**, **Gambit**, or **Midi-QOL**. Selecting a CPR or Gambit compendium spell preserves its automation data and source in the trap’s private copy. With the provider and Trap Animator’s Midi-QOL integration active, the saved spell runs through the provider’s normal Midi-QOL hooks.
+
+An area spell can be manually triggered without selecting an actor. For a creature-targeted glyph, select one token or choose **No actor** to skip spell automation. Right-click the glyph and choose **Edit Trap** to replace or remove its spell, change the activation method, or reposition its effect. After reloading Foundry, request a fresh confirmation for any trap that was pending.
+
+## Sliding Wall
+
+Choose **Create Trap → Sliding Wall**. Draw the trigger area, then drag across the passage from the side the wall should slide out of. A pressure plate is the default activation method. Confirm the GM card to close the wall, or use **Trigger Manually** without choosing an actor.
+
+The stone panel slides into view and creates a solid Foundry wall on the chosen floor. If a token occupies the barrier’s path, the wall stays open and the confirmation card reports the obstruction. **Reset Trap** removes the barrier and rearms the trigger.
+
+## Swinging Blade
+
+Choose **Create Trap → Swinging Blade** and draw the rectangle the blade will sweep. The default trigger is a pressure plate. When the GM confirms activation, the blade sweeps along the long axis of the drawn area and every token currently inside can be affected. **Trigger Manually** also works without choosing actors.
+
+The default save is Dexterity DC 15. A failure deals 2d6 slashing damage, and a successful save avoids it. When Trap Animator uses Midi-QOL, saves and damage go through its workflow. Otherwise, the save card gives the GM the failed-save damage to resolve.
+
+## Summoning Trap
+
+Choose **Create Trap → Summoning Trap**. Drop an NPC from World Actors or a compendium, or search for it. Pick how many creatures to summon and whether they appear immediately or at the start of the next combat round. Outside combat the summon is immediate. Draw the trigger first, then draw a separate area for the creatures to appear.
+
+When the GM confirms activation, Foundry places unlinked tokens in available space in the spawn area. If a compendium NPC is used, the module imports a GM-only world actor and reuses it for future summons. Use **Edit Trap** to change the creature, count, timing, activation method, or spawn area. **Reset Trap** cancels a queued summon or rearms a spent trap. Previously summoned creatures remain on the map.
+
+## Creation settings (0.2.6)
+
+Create Trap now uses a trap dropdown. Selecting a type reveals the saving throw settings in the same window. Choose Strength, Dexterity, Constitution, Intelligence, Wisdom or Charisma, and a positive whole-number DC. Defaults are Dexterity DC 15. Disable Request saving throw for an animation-only trap. The saved ability and DC are used by both entry confirmation and manual triggering. Existing traps and save cards without an ability retain Dexterity. You can edit these settings later in the Region behavior or Monk action.
 
 ## Wall Press and Falling Ceiling (0.2.45)
 
 Draw a rectangular area for either trap. Wall Press moves two opposing walls together across the shorter dimension (left and right for a square). Falling Ceiling drops a slab over the entire area. Both animations clear after impact and leave movement unobstructed.
 
 Both default to a pressure plate. Trigger manually from Manage Trap without selecting a token. In D&D 5e, each token with an actor inside the region when triggered gets a saving throw for 2d6 bludgeoning damage on failure. Dexterity is the default. You can change the ability and DC or disable saves.
-
-## Snap trap areas to grid (0.3.1)
-
-On the Tiles toolbar, use Foundry’s built-in **Snap to Vertices** toggle. Turn it on to click one square or drag across whole squares. Turn it off for freehand rectangles. It also applies to summoning areas. Hex and gridless scenes use freehand placement. Spell aiming and sliding wall endpoints remain free.
 
 ## Manual activation (0.3.2)
 

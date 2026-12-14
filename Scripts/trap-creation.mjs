@@ -48,7 +48,7 @@ async function createTrap() {
     ui.notifications.warn("Trap snapping needs a square grid. Using freehand placement on this scene.");
   }
   ui.notifications.info(snapEnabled()
-    ? "Click a cell or drag across cells to place the trap. Escape cancels placement."
+    ? "Click for one square or drag from the top left. Release to set the size. Escape cancels placement."
     : "Drag the trap area on the map. Escape cancels placement.");
   const bounds = await drawTrapArea();
   if (!bounds || !canvas.ready || canvas.scene !== scene || canvas.level !== level) return;
@@ -83,6 +83,13 @@ export function placeSpellArea(area, scene, tileCenter) {
   if (centered && (area.shape === "circle" || (area.shape === "square" && !area.edgeOrigin))) {
     return spellAreaShape(area, tileCenter, tileCenter, pixelsPerUnit);
   }
+  if (area.shape === "line") {
+    ui.notifications.info(centered
+      ? "Move the pointer to aim from the glyph, then click to confirm. Escape cancels."
+      : "Click the line’s start, then click to aim, or drag to aim. Escape cancels.");
+    return drawTrapArea((origin, pointer) => spellAreaShape(area, origin, pointer, pixelsPerUnit),
+      {aimLine:true, fixedOrigin:centered ? tileCenter : null});
+  }
   ui.notifications.info(centered
     ? "Click in the direction the glyph should aim. Escape cancels."
     : "Click to place the spell area, or drag from its origin to aim a cone or line. Escape cancels.");
@@ -97,14 +104,13 @@ function snapEnabled() {
   return canvas.grid.isSquare && verticesEnabled();
 }
 
-function gridBounds(a,b,grid) {
-  const {x,y} = grid.getTopLeftPoint({x:Math.min(a.x,b.x),y:Math.min(a.y,b.y)});
-  // A drag ending exactly on a grid line stops there in either direction.
-  const cells = distance => Math.max(1, Math.ceil(distance / grid.size));
-  return {x,y,width:cells(Math.max(a.x,b.x)-x)*grid.size,height:cells(Math.max(a.y,b.y)-y)*grid.size};
+function gridBounds({x,y},pointer,grid) {
+  // Keep the first cell fixed even when dragging above or left of it.
+  const extent = distance => Math.max(1, Math.round(distance / grid.size)) * grid.size;
+  return {x,y,width:extent(pointer.x-x),height:extent(pointer.y-y)};
 }
 
-export function drawTrapArea(makeSpellShape) {
+export function drawTrapArea(makeSpellShape, {aimLine=false, fixedOrigin=null} = {}) {
   const snap = !makeSpellShape && snapEnabled();
   const stage = canvas.stage;
   const rect = canvas.dimensions.rect;
@@ -117,7 +123,9 @@ export function drawTrapArea(makeSpellShape) {
   stage.sortChildren();
 
   return new Promise(resolve => {
-    let origin;
+    let origin = fixedOrigin;
+    let pressed = false;
+    const hasDirection = p => Math.hypot(p.x-origin.x,p.y-origin.y) >= 2;
     const finish = bounds => {
       window.removeEventListener("keydown", onKeyDown, true);
       if (!overlay.destroyed) overlay.destroy();
@@ -146,13 +154,15 @@ export function drawTrapArea(makeSpellShape) {
       event.stopPropagation();
       if (event.button === 2) return cancel();
       if (event.button !== 0) return;
-      origin = pointAt(event);
+      pressed = true;
+      if (!aimLine || !origin) origin = snap ? canvas.grid.getTopLeftPoint(pointAt(event)) : pointAt(event);
       if (snap) preview(event);
     });
     function preview(event) {
       if (!origin) return;
       event.stopPropagation();
       const pointer = pointAt(event);
+      if (aimLine && !hasDirection(pointer)) return overlay.clear();
       overlay.clear().lineStyle(2 / stage.scale.x, 0xffaa33, 1).beginFill(0xffaa33, 0.15);
       if (makeSpellShape) {
         const shape = makeSpellShape(origin, pointer);
@@ -171,6 +181,9 @@ export function drawTrapArea(makeSpellShape) {
     const drop = event => {
       if (!origin) return;
       event.stopPropagation();
+      if (aimLine && (!pressed || event.button !== 0)) return;
+      pressed = false;
+      if (aimLine && !hasDirection(pointAt(event))) return;
       if (makeSpellShape) return finish(makeSpellShape(origin, pointAt(event)));
       const area = areaAt(pointAt(event));
       finish(area.width > 0 && area.height > 0 ? area : null);
@@ -185,7 +198,7 @@ const trapTypes = {
   spikedPit: { name: "Spiked Pit", behavior: FLOOR_PIT, description: "Avoid falling into the spiked pit." },
   dart: { name: "Dart Wall", behavior: `${ID}.dartWall`, description: "Avoid the dart volley." },
   poisonGas: { name: "Poison Gas", behavior: `${ID}.poisonGas`, description: "Draw the area that triggers the trap. The gas spreads from its center to the specified radius." },
-  spell: {name:"Spell Glyph", behavior:`${ID}.spellTrap`, description:"Choose a spell, then draw the glyph’s trigger area."},
+  spell: {name:"Spell Glyph", behavior:`${ID}.spellTrap`, description:"Choose a spell and click Continue. Draw the trigger area first. For a directional spell such as Lightning Bolt, aim the template on the map after drawing the glyph."},
   slidingWall: {name:"Sliding Wall", behavior:SLIDING_WALL, description:"Draw the trigger area, then drag across the passage to place the barrier."},
   wallPress: {name:"Wall Press", behavior:`${ID}.wallPress`, description:"Draw the press area. Opposite walls close across its shorter dimension. Save against 2d6 bludgeoning damage."},
   fallingCeiling: {name:"Falling Ceiling", behavior:`${ID}.fallingCeiling`, description:"Draw the ceiling footprint. Creatures inside save against 2d6 bludgeoning damage."},
@@ -291,6 +304,7 @@ export function configureTrap() {
       <option value="">Choose a trap…</option>${types}</select></div>
       <fieldset data-trap-settings hidden disabled style="display:none">
         <p data-trap-description></p>
+        <p class="hint" data-placement-guide></p>
         <div class="form-group"><label>Activation method</label><select name="activationMethod">${methods}</select></div>
         <div class="form-group"><label>Request saving throw</label><input name="requestSave" type="checkbox" checked></div>
         <div class="form-group"><label>Ability</label><select name="saveAbility">${abilities}</select></div>
@@ -321,6 +335,11 @@ export function bindTrapConfiguration(element) {
   const request = element.querySelector('[name="requestSave"]');
   const ability = element.querySelector('[name="saveAbility"]');
   const dc = element.querySelector('[name="saveDC"]');
+  const {distance, units} = canvas.scene.grid;
+  const square = distance && units ? "one " + distance + " " + units + " square" : "one grid square";
+  element.querySelector("[data-placement-guide]").textContent = snapEnabled()
+    ? "Click where you want " + square + ". For a larger trap, drag from the top-left corner down and right. The opposite corner snaps to the nearest grid intersection. Release to set the size."
+    : "Drag on the map and release to set the trap size." + (canvas.grid.isSquare ? " Turn on Snap to Vertices in the Tiles toolbar to place a single square with one click." : "");
   const description = element.querySelector('[data-trap-description]');
   const draw = element.querySelector('[data-action="create"]');
   const radiusField = element.querySelector('[data-gas-radius]');

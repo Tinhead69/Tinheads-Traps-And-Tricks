@@ -49,8 +49,8 @@ Hooks.on("renderTileHUD", (hud, html) => {
     button.disabled = true;
     try {
       if (tile.getFlag(ID, OPEN)) {
-        await tile.setFlag(ID, OPEN, false);
-        ui.notifications.info("Trap Animator reset the floor pit.");
+        const {resetTrap} = await import("./trap-management.mjs");
+        await resetTrap(tile);
       } else {
         await saveSnapshot(hud.object, tile);
         ui.notifications.info("Trap Animator saved the base image.");

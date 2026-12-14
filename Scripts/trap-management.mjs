@@ -9,6 +9,25 @@ const ID = "trap-animator";
 const handlers = new Map();
 const movements = new Map();
 const busy = new Set();
+const changing = new Set();
+
+function unavailable(tile) {
+  return changing.has(tile.uuid) || tile.getFlag(ID,"triggered") || tile.getFlag(ID,"disarmed");
+}
+
+function stale(tile, proposal) {
+  return unavailable(tile) || (tile.getFlag(ID,"disarmGeneration") ?? 0) !== (proposal.generation ?? 0);
+}
+
+async function retireCards(tile, reason, except) {
+  for (const message of game.messages) {
+    const p = message.getFlag(ID,"proposal");
+    if (message.id === except || !isGMMessage(message) || p?.tile !== tile.uuid || p.state !== "pending") continue;
+    movements.delete(message.id);
+    await updateTrapCard(message, `<p><strong>${escape(p.name)}</strong> — ${reason}.</p>`)
+      .catch(error => console.warn("Trap Animator | Could not retire confirmation",error));
+  }
+}
 const issuedProposals = new Set();
 const escape = value => String(value ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 export const registerTrap = (type, handler) => handlers.set(type, handler);
@@ -21,10 +40,11 @@ Hooks.on("createChatMessage", (message, _options, userId) => {
 });
 
 export async function proposeTrap({tile, tokens = [], type, settings = {}, movement, manual = false, targetMode}) {
-  if (!game.users.activeGM?.isSelf || tile.getFlag(ID, "disarmed")) return;
+  if (!game.users.activeGM?.isSelf || unavailable(tile)) return;
   if (type === "pit" && tile.getFlag(ID, "pitOpen")) return;
   if (type === "slidingWall" && slidingWallIsClosed(tile)) return;
   if (type === "summoningTrap" && ![undefined,"ready"].includes(summoningState(tile))) return;
+  const generation = tile.getFlag(ID,"disarmGeneration") ?? 0;
   const spellArea = type === "spell" && settings.area;
   const noActor = manual && targetMode === "none";
   if (!noActor && type === "spell" && !spellArea && tokens.length !== 1) {
@@ -33,6 +53,7 @@ export async function proposeTrap({tile, tokens = [], type, settings = {}, movem
   const sharedTrap = spellArea || ["slidingWall","swingingBlade","wallPress","fallingCeiling","summoningTrap"].includes(type);
   const candidates = noActor || (manual && !tokens.length && (sharedTrap || type === "poisonGas")) ? [null] : new Set(tokens);
   for (const token of candidates) {
+    if (stale(tile,{generation})) return;
     if (token && token.parent !== tile.parent) continue;
     if (!manual && requiresGroundContact(type, settings.activationMethod) && token.elevation !== tile.elevation) continue;
     const kind = type === "spell" ? settings.behaviorUuid : type;
@@ -47,12 +68,16 @@ export async function proposeTrap({tile, tokens = [], type, settings = {}, movem
       });
       if (existing) continue;
       const name = type === "wallPress" ? "Wall Press" : type === "fallingCeiling" ? "Falling Ceiling" : type === "summoningTrap" ? "Summoning Trap" : type === "swingingBlade" ? "Swinging Blade" : type === "slidingWall" ? "Sliding Wall" : type === "spell" ? settings.spellName : type === "poisonGas" ? "Poison Gas" : type === "dart" ? "Dart Wall" : settings.spikes ? "Spiked Pit" : "Pit Trap";
-      const proposal = {key, noActor, tile:tile.uuid, token:token?.uuid ?? null, type, settings, name, generation:tile.getFlag(ID,"disarmGeneration") ?? 0, state:"pending"};
+      const proposal = {key, noActor, tile:tile.uuid, token:token?.uuid ?? null, type, settings, name, generation, state:"pending"};
       const message = await CONFIG.ChatMessage.documentClass.create({
         content: card(proposal, noActor ? "No actor" : token?.name ?? "Manual activation"),
         whisper: game.users.filter(u => u.isGM).map(u => u.id),
         flags: {[ID]:{proposal}}
       });
+      if (message && stale(tile,proposal)) {
+        await updateTrapCard(message,"<p>Cancelled. Trap state changed.</p>");
+        return;
+      }
       if (movement && message) movements.set(message.id, movement);
     } finally { busy.delete(key); }
   }
@@ -87,6 +112,7 @@ export async function resolveTrap(message, decision) {
   const p = message.getFlag(ID, "proposal");
   if (!p || p.state !== "pending" || !["trigger","ignore"].includes(decision)) return;
   busy.add(message.id);
+  let claimed;
   try {
     const tile = await fromUuid(p.tile);
     const token = p.token ? await fromUuid(p.token) : null;
@@ -96,22 +122,26 @@ export async function resolveTrap(message, decision) {
     let status = decision === "ignore" ? "Ignored" : "Triggered";
     if (decision === "trigger") {
       if (!tile || (sourceRequired && tile.parent !== token?.parent)) status = "Cancelled: tile or token removed";
-      else if ((tile.getFlag(ID,"disarmed") || (tile.getFlag(ID,"disarmGeneration") ?? 0) !== (p.generation ?? 0))) status = "Cancelled: trap disarmed";
+      else if (stale(tile,p)) status = "Cancelled: trap already triggered, disarmed or reset";
       else {
         // Do not await movement inside the Region event: the engine is still processing it.
         const movement = movements.get(message.id) ?? token?.movement;
         await movement?.finished;
         await movement?.animation?.ended;
         await token?.object?.movementAnimationPromise;
-        if ((tile.getFlag(ID,"disarmed") || (tile.getFlag(ID,"disarmGeneration") ?? 0) !== (p.generation ?? 0))) status = "Cancelled: trap disarmed";
+        if (stale(tile,p)) status = "Cancelled: trap already triggered, disarmed or reset";
         else {
           if (tile.parent.tiles.get(tile.id) !== tile || (sourceRequired && tile.parent.tokens.get(token.id) !== token)) throw new Error("The trap or token was removed.");
           const candidates = configurations(tile).filter(config => config.type === p.type
             && (!p.settings?.behaviorUuid || p.settings.behaviorUuid === config.behavior?.uuid));
           if (candidates.length !== 1 || !handlers.has(p.type)) throw new Error("The trap configuration changed. Request a new confirmation.");
           const [{settings,behavior}] = candidates;
-          // Persist the claim before effects when the card still exists. A deleted card
-          // cannot be clicked again, and the accepted confirmation can still resolve.
+          // Claim synchronously before awaiting the document write or any effects.
+          if (!game.users.activeGM?.isSelf) return;
+          claimed = tile.uuid;
+          changing.add(claimed);
+          await tile.setFlag(ID,"triggered",true);
+          await retireCards(tile,"Cancelled because the trap already triggered",message.id);
           await updateTrapCard(message,resultCard(status));
           const file = p.type !== "spell" && canPlayFreeJB2a() && trapJB2aVideo(tile,p.type);
           if (file) {
@@ -125,8 +155,12 @@ export async function resolveTrap(message, decision) {
     await updateTrapCard(message,resultCard(status));
   } catch (error) {
     console.error("Trap Animator | GM decision failed",error);
-    ui.notifications.error("Trap resolution failed. Check the console before triggering manually.");
-  } finally {busy.delete(message.id); movements.delete(message.id);}
+    ui.notifications.error("Trap resolution failed. Check the console and trap state before resetting.");
+  } finally {
+    if (claimed) changing.delete(claimed);
+    busy.delete(message.id);
+    movements.delete(message.id);
+  }
 }
 Hooks.on("renderChatMessageHTML", (message, html) => {
   if (!message.getFlag(ID,"proposal")) return;
@@ -278,6 +312,7 @@ async function manageTrap(tile) {
     try {
       if (!game.users.activeGM?.isSelf) return ui.notifications.warn("The active GM manages traps.");
       const disarmed = !!tile.getFlag(ID,"disarmed");
+      const triggered = !!tile.getFlag(ID,"triggered");
       const configs = configurations(tile);
       const area = configs.some(c => ["poisonGas","swingingBlade","wallPress","fallingCeiling"].includes(c.type)
         || (c.type === "spell" && c.settings.area));
@@ -293,7 +328,7 @@ async function manageTrap(tile) {
       const summonNote = configs.some(config => config.type === "summoningTrap")
         ? "<p>You can summon without selecting an actor. Reset Trap cancels a queued summon or rearms a spent trap.</p>" : "";
       const buttons = [];
-      if (!disarmed) {
+      if (!disarmed && !triggered) {
         buttons.push({
           action:"trigger", label:"Trigger Manually",
           callback:(_event, button) => ({target:button.form.elements.affected?.value ?? "none"})
@@ -312,13 +347,15 @@ async function manageTrap(tile) {
       const animationPicker = `<div class="form-group"><label>Free JB2A animation</label>
         <file-picker name="jb2aVideo" type="video" noupload value="${escape(tile.getFlag(ID,"jb2aVideo"))}"></file-picker>
         <p class="hint">Leave blank to use the trap type’s default. Choose a WebM under modules/JB2A_DnD5e to override it.</p></div>`;
-      const trapContent = disarmed ? `<p>Disarmed. Use Reset Trap to arm it again.</p>${wallNote}`
+      const trapContent = triggered ? `<p><strong>Triggered.</strong> Use Reset Trap to rearm.</p>${wallNote}`
+        : disarmed ? `<p>Disarmed. Use Reset Trap to arm it again.</p>${wallNote}`
         : `<p>Armed.</p>${wallNote}${summonNote}${actorPicker}`;
       const choice = await foundry.applications.api.DialogV2.wait({
         window:{title:"Manage Trap"}, rejectClose:false, buttons,
         content:trapContent + animationPicker
       });
       if (choice === "disarm") {
+        if (unavailable(tile)) return;
         await tile.update({
           [`flags.${ID}.disarmed`]:true,
           [`flags.${ID}.disarmGeneration`]:(tile.getFlag(ID,"disarmGeneration") ?? 0) + 1
@@ -333,7 +370,7 @@ async function manageTrap(tile) {
         if (choice.video) await tile.setFlag(ID,"jb2aVideo",choice.video);
         else await tile.unsetFlag(ID,"jb2aVideo");
       } else if (choice?.target) {
-        if (tile.getFlag(ID,"disarmed")) return ui.notifications.warn("Reset the trap before triggering it.");
+        if (unavailable(tile)) return ui.notifications.warn("Reset the trap before triggering it.");
         const targetMode = choice.target;
         const token = ["none","area"].includes(targetMode) ? null : tile.parent.tokens.get(targetMode);
         if (!["none","area"].includes(targetMode) && !token?.actor) return ui.notifications.warn("The selected token is no longer available.");
@@ -354,21 +391,20 @@ async function manageTrap(tile) {
 
 export async function resetTrap(tile) {
   if (!game.users.activeGM?.isSelf) return;
-  await tile.update({
-    [`flags.${ID}.pitOpen`]:false,
-    [`flags.${ID}.disarmed`]:false,
-    [`flags.${ID}.disarmGeneration`]:(tile.getFlag(ID,"disarmGeneration") ?? 0) + 1
-  });
-  await openSlidingWall(tile);
-  await resetSummoningTrap(tile);
-  // Retire pending cards immediately, so reset really clears the encounter.
-  for (const message of game.messages) {
-    const p = message.getFlag(ID,"proposal");
-    if (!isGMMessage(message) || p?.tile !== tile.uuid || p.state !== "pending") continue;
-    movements.delete(message.id);
-    await message.update({[`flags.${ID}.proposal.state`]:"resolved",content:`<p><strong>${escape(p.name)}</strong>: Cancelled by Reset Trap.</p>`});
-  }
-  ui.notifications.info("Trap reset and rearmed.");
+  if (changing.has(tile.uuid)) return ui.notifications.warn("Wait for the trap to finish before resetting it.");
+  changing.add(tile.uuid);
+  try {
+    await openSlidingWall(tile);
+    await resetSummoningTrap(tile);
+    await tile.update({
+      [`flags.${ID}.pitOpen`]:false,
+      [`flags.${ID}.triggered`]:false,
+      [`flags.${ID}.disarmed`]:false,
+      [`flags.${ID}.disarmGeneration`]:(tile.getFlag(ID,"disarmGeneration") ?? 0) + 1
+    });
+    await retireCards(tile,"Cancelled by Reset Trap");
+    ui.notifications.info("Trap reset and rearmed.");
+  } finally { changing.delete(tile.uuid); }
 }
 let mapView;
 let mapMenu;

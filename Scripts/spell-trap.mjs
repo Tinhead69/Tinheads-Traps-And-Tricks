@@ -119,6 +119,28 @@ export async function migrateSpellGlyphs() {
   }
 }
 
+function placementHint(shape, centered, edgeOrigin, editing) {
+  if (shape === "none") return "This spell targets the triggering token. There is no template to place.";
+  const first = editing
+    ? "To place the template again, tick Reposition effect area and click Save Spell Glyph."
+    : "Click Continue, then draw the glyph’s trigger area on the map.";
+  if (centered && !edgeOrigin && ["circle","square"].includes(shape)) {
+    return first + " The template centres on the glyph automatically.";
+  }
+  let step;
+  if (shape === "line") step = centered
+    ? "Move the pointer to aim the line from the glyph, then click to confirm."
+    : "Click the starting point, move the pointer to aim the line, then click again to confirm. You can also drag from start to finish.";
+  else if (edgeOrigin || (shape === "cone" && centered)) step = "Click in the direction the spell should travel from the glyph.";
+  else if (shape === "cone") step = "Press and hold at the cone’s tip, drag to aim, then release to confirm.";
+  else step = "Click the map where you want the centre of the template.";
+  return first + " " + step + " Press Escape to cancel placement.";
+}
+
+function isLightningBolt(spell) {
+  return [spell?.system?.identifier,spell?.name].some(value => /^lightning[\s-]*bolt$/i.test(value?.trim() ?? ""));
+}
+
 function defaultsForSpell(spell, sceneUnits) {
   const getTemplate = target => target?.template ?? target;
   const itemTemplate = getTemplate(spell.system?.target);
@@ -126,8 +148,13 @@ function defaultsForSpell(spell, sceneUnits) {
   const hasArea = template => Object.hasOwn(areaForTemplate, template?.type);
   const override = activities.find(activity => activity.target?.override && hasArea(getTemplate(activity.target)));
   const activityArea = activities.find(activity => activity.target?.override !== false && hasArea(getTemplate(activity.target)));
-  const template = override ? getTemplate(override.target)
+  let template = override ? getTemplate(override.target)
     : hasArea(itemTemplate) ? itemTemplate : getTemplate(activityArea?.target);
+  if (isLightningBolt(spell)) {
+    const line = [template,itemTemplate,...activities.map(a => getTemplate(a.target))]
+      .find(t => ["line","ray"].includes(t?.type));
+    template = {type:"line",units:line?.units || "ft",size:line?.size || line?.value,width:line?.width};
+  }
   const unitInMeters = {ft:0.3048, feet:0.3048, foot:0.3048, m:1, meter:1, meters:1, metre:1, metres:1, mi:1609.344, km:1000};
   const from = unitInMeters[String(template?.units ?? "").trim().toLowerCase()];
   const to = unitInMeters[String(sceneUnits ?? "").trim().toLowerCase()];
@@ -136,6 +163,9 @@ function defaultsForSpell(spell, sceneUnits) {
     if (!Number.isFinite(number) || number <= 0) return "";
     return from && to && from !== to ? Number((number * from / to).toPrecision(10)) : number;
   };
+  const feet = n => to ? Number((n * 0.3048 / to).toPrecision(10)) : n;
+  if (isLightningBolt(spell)) return {shape:"line",size:toSceneUnits(template.size) || feet(100),
+    width:toSceneUnits(template.width) || feet(5)};
   const shape = hasArea(template) ? areaForTemplate[template.type] : "none";
   return {
     shape,
@@ -170,7 +200,8 @@ export function configureSpellTrap(existing = {}, {editing = false} = {}) {
   let choices;
   let loading = false;
   const sceneUnits = canvas.scene?.grid?.units;
-  const initial = existing.area ?? defaultsForSpell(spell ?? {}, sceneUnits);
+  const initial = isLightningBolt(spell) && existing.area?.shape !== "line"
+    ? defaultsForSpell(spell,sceneUnits) : existing.area ?? defaultsForSpell(spell ?? {}, sceneUnits);
   const position = existing.area ? existing.area.position ?? "point" : "tile";
   const options = Object.entries(areaTypes).map(([value,label]) =>
     `<option value="${value}" ${value === initial.shape ? "selected" : ""}>${label}</option>`).join("");
@@ -189,13 +220,14 @@ export function configureSpellTrap(existing = {}, {editing = false} = {}) {
     <div class="form-group"><label>Effect area</label><select name="shape">${options}</select></div>
     <div class="form-group" data-area-position><label for="trap-area-position">Area origin</label>
       <select id="trap-area-position" name="areaPosition">
-        <option value="tile" ${position === "tile" ? "selected" : ""}>Center on tile</option>
+        <option value="tile" ${position === "tile" ? "selected" : ""}>Start at glyph centre</option>
         <option value="point" ${position === "point" ? "selected" : ""}>Pick a point</option>
       </select>
     </div>
     <div class="form-group" data-spell-size><label>Size (scene units)</label><input name="size" type="number" min="0.01" step="any" required value="${escape(initial.size)}"></div>
     <div class="form-group" data-spell-width><label>Line width (scene units)</label><input name="width" type="number" min="0.01" step="any" required value="${escape(initial.width)}"></div>
     ${editing ? '<div class="form-group" data-spell-position><label><input name="reposition" type="checkbox"> Reposition effect area</label></div>' : ""}
+    <p class="hint" data-placement-hint aria-live="polite"></p>
     <div class="form-group"><label for="trap-spell-notes">GM notes</label><textarea id="trap-spell-notes" name="notes" rows="2">${escape(existing.notes)}</textarea></div>`,
     render:(_event, dialog) => {
       const root = dialog.element;
@@ -210,7 +242,15 @@ export function configureSpellTrap(existing = {}, {editing = false} = {}) {
       const size = root.querySelector('[name="size"]');
       const width = root.querySelector('[name="width"]');
       const areaPosition = root.querySelector('[name="areaPosition"]');
+      const refreshHint = () => {
+        const hint = root.querySelector("[data-placement-hint]");
+        hint.hidden = !spell;
+        if (spell) hint.textContent = placementHint(shape.value, areaPosition.value === "tile",
+          shape.value === "square" && isThunderwave(spell), editing);
+      };
+      areaPosition.addEventListener("change", refreshHint);
       const refreshArea = () => {
+        refreshHint();
         size.disabled = shape.value === "none";
         width.disabled = shape.value !== "line";
         root.querySelector("[data-spell-size]").style.display = size.disabled ? "none" : "";
@@ -219,7 +259,10 @@ export function configureSpellTrap(existing = {}, {editing = false} = {}) {
         areaPosition.disabled = size.disabled || fixedOrigin;
         root.querySelector("[data-area-position]").style.display = areaPosition.disabled ? "none" : "";
         const position = root.querySelector("[data-spell-position]");
-        if (position) position.hidden = size.disabled;
+        if (position) {
+          position.hidden = size.disabled;
+          position.querySelector("input").checked = shape.value === "line" && isLightningBolt(spell);
+        }
       };
       const refreshSpell = () => {
         name.textContent = spell?.name ?? "Drop a spell here";
