@@ -3,11 +3,19 @@
   z-index: 100000;
   max-height: 80vh;
   overflow-y: auto;
-  padding: 3px;
+  padding: 3px 0;
+  pointer-events: none;
   color: #f4ebe0;
 }
 
 .trap-animator-map-menu [role="group"] {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+
+.trap-animator-map-menu [role="group"] > div {
+  pointer-events: auto;
   display: grid;
   gap: 4px;
 }

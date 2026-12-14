@@ -1,3 +1,4 @@
+import { requestCheck, registerCheckOutcome } from "./trap-checks.mjs";
 import { pitSettings, pitEffects, trapCard } from "./trap-cards.mjs";
 import { trapEntries } from "./trap-markers.mjs";
 import { requiresGroundContact } from "./trap-settings.mjs";
@@ -40,7 +41,7 @@ Hooks.on("createChatMessage", (message, _options, userId) => {
   }
 });
 
-export async function proposeTrap({tile, tokens = [], type, settings = {}, movement, manual = false, targetMode}) {
+export async function proposeTrap({tile, tokens = [], type, settings = {}, movement, manual = false, targetMode, confirmed = false}) {
   if (!game.users.activeGM?.isSelf || unavailable(tile)) return;
   if (type === "pit" && tile.getFlag(ID, "pitOpen")) return;
   if (type === "slidingWall" && slidingWallIsClosed(tile)) return;
@@ -67,11 +68,11 @@ export async function proposeTrap({tile, tokens = [], type, settings = {}, movem
         const p = m.getFlag(ID, "proposal");
         return isGMMessage(m) && p?.key === key && p.state === "pending" && (p.generation ?? 0) === (tile.getFlag(ID,"disarmGeneration") ?? 0);
       });
-      if (existing) continue;
+      if (existing && !confirmed) continue;
       const name = type === "wallPress" ? "Wall Press" : type === "fallingCeiling" ? "Falling Ceiling" : type === "summoningTrap" ? "Summoning Trap" : type === "swingingBlade" ? "Swinging Blade" : type === "slidingWall" ? "Sliding Wall" : type === "spell" ? settings.spellName : type === "poisonGas" ? "Poison Gas" : type === "dart" ? "Dart Wall" : settings.spikes ? "Spiked Pit" : "Pit Trap";
       const proposal = {key, noActor, tile:tile.uuid, token:token?.uuid ?? null, type, settings, name, generation, state:"pending"};
       const message = await CONFIG.ChatMessage.documentClass.create({
-        content: card(proposal, noActor ? "No actor" : token?.name ?? "Manual activation"),
+        content: confirmed ? trapCard(name,"<p>Activating…</p>") : card(proposal, noActor ? "No actor" : token?.name ?? "Manual activation"),
         whisper: game.users.filter(u => u.isGM).map(u => u.id),
         flags: {[ID]:{proposal}}
       });
@@ -79,6 +80,7 @@ export async function proposeTrap({tile, tokens = [], type, settings = {}, movem
         await updateTrapCard(message,"<p>Cancelled. Trap state changed.</p>");
         return;
       }
+      if (confirmed && message) return resolveTrap(message,"trigger");
       if (movement && message) movements.set(message.id, movement);
     } finally { busy.delete(key); }
   }
@@ -387,12 +389,7 @@ async function manageTrap(tile) {
         content:trapContent + animationPicker
       });
       if (choice === "disarm") {
-        if (unavailable(tile)) return;
-        await tile.update({
-          [`flags.${ID}.disarmed`]:true,
-          [`flags.${ID}.disarmGeneration`]:(tile.getFlag(ID,"disarmGeneration") ?? 0) + 1
-        });
-        ui.notifications.info("Trap disarmed.");
+        await disarmOutcome(tile,"disarm");
       } else if (choice === "reset") {
         await resetTrap(tile);
       } else if (typeof choice?.video === "string") {
@@ -438,6 +435,39 @@ export async function resetTrap(tile) {
     ui.notifications.info("Trap reset and rearmed.");
   } finally { changing.delete(tile.uuid); }
 }
+registerCheckOutcome(disarmOutcome);
+async function disarmOutcome(tile,action,token,epoch=tile.getFlag(ID,"disarmGeneration") ?? 0) {
+  if (unavailable(tile)) return ui.notifications.warn("This trap is no longer armed.");
+  if (action === "disarm") {
+    changing.add(tile.uuid);
+    try {
+      await tile.update({
+        [`flags.${ID}.disarmed`]:true,
+        [`flags.${ID}.disarmGeneration`]:(tile.getFlag(ID,"disarmGeneration") ?? 0)+1
+      });
+      await retireCards(tile,"Cancelled because the trap was disarmed");
+      ui.notifications.info("Trap disarmed.");
+    } finally {changing.delete(tile.uuid);}
+    return;
+  }
+  const configs=configurations(tile);
+  if (!configs.length) return ui.notifications.warn("No trap configuration found.");
+  let config=configs[0];
+  if (configs.length>1) {
+    const index=await foundry.applications.api.DialogV2.wait({
+      window:{title:"Choose trap to trigger"},rejectClose:false,
+      buttons:configs.map((c,i)=>({action:"trap"+i,label:c.settings.spellName || c.behavior?.name || c.type,callback:()=>i}))
+    });
+    if (!Number.isInteger(index)) return;
+    if (!game.users.activeGM?.isSelf || unavailable(tile) || (tile.getFlag(ID,"disarmGeneration") ?? 0)!==epoch
+      || tile.parent.tiles.get(tile.id)!==tile || tile.parent.tokens.get(token.id)!==token)
+      return ui.notifications.warn("Trap or token changed during selection. No action taken.");
+    config=configs[index];
+  }
+  if (config.type==="spell" && !config.settings.spellName) return ui.notifications.warn("Attach a spell using Edit Trap.");
+  await proposeTrap({tile,tokens:[token],...config,manual:true,confirmed:true});
+}
+
 let mapView;
 let mapMenu;
 let menuAbort;
@@ -464,9 +494,14 @@ function mapContextMenu(event) {
     group.setAttribute("role","group");
     const name=tile.name || [...types].join(" / ");
     group.setAttribute("aria-label",name);
+    const leftBar=document.createElement("div");
+    const rightBar=document.createElement("div");
+    group.append(leftBar,rightBar);
     const actions=[
       ["Manage Trap","sliders",()=>manageTrap(tile)],
       ["Edit Trap","pen-to-square",()=>editTrap(tile)],
+      ["Investigate Trap","magnifying-glass",()=>requestCheck(tile,false)],
+      ["Disarm Trap","screwdriver-wrench",()=>requestCheck(tile,true)],
       ["Reset Trap","rotate-left",()=>resetTrap(tile)]
     ];
     for (const [text,icon,action] of actions) {
@@ -479,13 +514,13 @@ function mapContextMenu(event) {
       glyph.className=`fa-solid fa-${icon}`;
       glyph.setAttribute("aria-hidden","true");
       button.append(glyph);
-      button.disabled=!game.users.activeGM?.isSelf;
+      button.disabled=!game.users.activeGM?.isSelf || (text==="Disarm Trap" && !!unavailable(tile));
       button.addEventListener("click",async () => {
         closeMapMenu();
         if (!canvas.ready || canvas.scene !== scene || canvas.level !== level || scene.tiles.get(tile.id) !== tile) return;
         try {await action();} catch(error) {console.error("Trap Animator | Map action failed",error);ui.notifications.error(error.message);}
       });
-      group.append(button);
+      (leftBar.childElementCount<2 ? leftBar : rightBar).append(button);
     }
     mapMenu.append(group);
   }
@@ -494,16 +529,20 @@ function mapContextMenu(event) {
   const centerY = traps[0].tile.shape.center.y;
   const right = canvas.clientCoordinatesFromCanvas({x:Math.max(...bounds.map(rect => rect.right)), y:centerY});
   const left = canvas.clientCoordinatesFromCanvas({x:Math.min(...bounds.map(rect => rect.left)), y:centerY});
-  const gap = 8;
-  const {offsetWidth:width, offsetHeight:height} = mapMenu;
-  const preferredX = right.x + gap + width <= window.innerWidth ? right.x + gap : left.x - gap - width;
-  mapMenu.style.left=`${Math.max(0,Math.min(preferredX,window.innerWidth-width))}px`;
+  const margin=6, bar=36, gap=8;
+  const maxX=Math.max(margin,window.innerWidth-margin-bar);
+  const start=Math.max(margin,Math.min(left.x-gap-bar,maxX-bar-gap));
+  const end=Math.min(maxX,Math.max(right.x+gap,start+bar+gap));
+  mapMenu.style.left=`${start}px`;
+  mapMenu.style.width=`${end-start+bar}px`;
+  const height=mapMenu.offsetHeight;
   mapMenu.style.top=`${Math.max(0,Math.min(right.y-height/2,window.innerHeight-height))}px`;
   menuAbort=new AbortController();
   document.addEventListener("pointerdown",e=>{if (!mapMenu?.contains(e.target)) closeMapMenu();},{capture:true,signal:menuAbort.signal});
   document.addEventListener("keydown",e=>{
     if (e.key === "Escape") closeMapMenu();
   },{signal:menuAbort.signal});
+  window.addEventListener("resize",closeMapMenu,{signal:menuAbort.signal});
   mapMenu.addEventListener("keydown",e=>{
     if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
     const items=[...mapMenu.querySelectorAll("button:enabled")];

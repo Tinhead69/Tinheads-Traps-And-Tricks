@@ -83,7 +83,20 @@ Use **Activation method** when creating a trap or editing its trigger Region beh
 
 On the **Tiles** layer, click **Create Trap**, select **Poison Gas**, set **Gas radius** in scene distance units, and draw the trigger area. The gas covers a separate circular region centered on the trigger tile. The default radius is 10 scene units. To resize it later, edit the circle in the **Poison Gas Cloud** region. Gas traps created before the radius setting retain their combined region. The default D&D 5e save is Constitution DC 15. When a token enters or the GM requests manual activation, the GM gets one confirmation card for the trap. When the GM triggers it, every token inside the region saves immediately. In combat, the cloud remains active for the activation round and the next two rounds. Combatants ending their turns inside the region save while it is active. Outside combat, each activation prompts only the initial area saves. Disarming or resetting the trap clears the active cloud. The GM adjudicates the effect of each failed save.
 
-## GM control (0.2.5)
+## Investigate and disarm traps (0.4.1)
+
+The GM handles initial Perception checks as usual. When a character examines a trap, right-click its area on the map. **Manage Trap** and **Edit Trap** appear on the left. **Investigate Trap**, **Disarm Trap** and **Reset Trap** appear on the right. If a token covers the trap, switch to the Tiles layer first.
+
+1. Choose **Investigate Trap**, select a scene token and its player, set the DC and click **Send Roll**. The private request omits the trap name and DC. The GM gets the result and decides what to reveal. Investigation leaves the trap unchanged.
+2. Choose **Disarm Trap** for an armed trap. Select a skill, ability or available tool. For a tool, select the governing ability as well. Set the DC and send the request.
+3. The recipient clicks **Roll Check** to use the actor’s normal D&D 5e roll dialog. Foundry controls roll visibility. A self-only roll may leave the result unavailable to the GM.
+4. After the disarm roll, the active GM chooses **Disarm Trap**, **Leave Armed** or **Trigger Trap**, regardless of success or failure. Closing the dialog leaves the trap alone. Triggering immediately uses the acting token and the trap’s normal effect area, saves and damage. It does not ask for a second confirmation.
+
+The recipient list shows online owners of the selected actor and **GM (roll here)**. The GM can roll for an NPC or an offline player. The private GM card shows each visible roll against the DC and reports the ability used when supplied by the system. A single decision resolves the attempt.
+
+Keep the GM card, player request and roll in chat until the check is resolved. These messages allow the active GM to recover outstanding checks after a reload or GM change. Requests created before v0.4.1 need to be sent again after upgrading. Resetting the trap invalidates earlier disarm decisions, including an open trap selection dialog.
+
+## GM control
 
 As of 0.2.39, a GM confirmation accepted while the card is present can finish even if the card is deleted during activation. Spell Glyph confirmations report whether the workflow completed, needs manual resolution, or could not be confirmed.
 
@@ -95,7 +108,7 @@ Right-click a trap tile and choose **Manage Trap** to check its state. Armed tra
 
 Pit and dart saves default to Dexterity DC 15. Region behaviors and Monk actions expose the DC and request-save option. Movement is not paused; damage and conditions remain GM-resolved, and no elevation changes are applied. A failed save does not stop movement. Configure one entry mechanism per trap (Regions or Monk’s).
 
-Right-click the trap area directly on the map (any layer) for **Reset Trap** or **Manage Trap**. Reset closes an open pit, rearms the trap, and retires pending GM cards. It preserves Show/Hide state. Overlapping traps each have their own named menu section. Right-clicking outside traps retains normal map controls.
+Right-click the trap area directly on the map (any layer) to access the trap controls. Reset closes an open pit, rearms the trap, and retires pending GM cards. It preserves Show/Hide state. Overlapping traps each have their own named menu section. Right-clicking outside traps retains normal map controls.
 
 In **Game Settings → Configure Settings → Module Settings → Trap Animator**, **Use Midi-QOL for traps** is on by default. With the option enabled and Midi-QOL active, pit, dart wall, and poison gas saves use its workflow and save-prompt settings. Otherwise, Trap Animator sends its own save request to the GM and the target’s owners and uses GM resolution cards for spell traps.
 
