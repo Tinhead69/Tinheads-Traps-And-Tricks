@@ -105,7 +105,8 @@ export async function requestCheck(tile,disarm) {
   const Chat=CONFIG.ChatMessage.documentClass;
   const record=await Chat.create({
     whisper:game.users.filter(u=>u.isGM).map(u=>u.id),
-    content:trapCard(title,"<p>"+esc(token.name)+" · "+esc(text)+" · DC "+check.dc+"</p><p>Awaiting roll</p>"),
+    content:trapCard(title,"<p>"+esc(token.name)+" · "+esc(text)+" · DC "+check.dc+"</p><p>Awaiting roll</p>",
+      disarm ? '<button type="button" data-resolve-disarm>Resolve Disarm</button>' : ""),
     flags:{[ID]:{job:{tile:tile.uuid,token:token.uuid,epoch,check,name,title,disarm}}}
   });
   if (!record) return;
@@ -123,6 +124,20 @@ export async function requestCheck(tile,disarm) {
 }
 
 Hooks.on("renderChatMessageHTML",(message,html)=>{
+  const job=message.getFlag(ID,"job");
+  if (job?.disarm && message.author?.isGM && game.users.activeGM?.isSelf && !message.getFlag(ID,"completed")) {
+    const fallback=html.querySelector("[data-resolve-disarm]");
+    fallback?.addEventListener("click",async()=>{
+      const request=[...game.messages.values()].find(m=>m.author?.isGM && m.getFlag(ID,"check")?.record===message.id);
+      if (!request) return ui.notifications.warn("Request missing. Send a new disarm check.");
+      if (resolving.has(request.id) || message.getFlag(ID,"completed")) return;
+      resolving.add(request.id);
+      fallback.disabled=true;
+      try { await finishCheck(request,message,job,null); }
+      catch(e) {error(e);}
+      finally {resolving.delete(request.id);fallback.disabled=false;}
+    });
+  }
   const button=html.querySelector("[data-trap-check]");
   if (!button) return;
   const req=message.getFlag(ID,"check");
@@ -152,6 +167,17 @@ Hooks.on("renderChatMessageHTML",(message,html)=>{
 
 // Keep the DC and trap reference off the player-facing message. Resolve only
 // requests issued by a GM, against the selected scene token and its current owners.
+function matchesSpeaker(roll,token) {
+  const speaker=roll.speaker ?? {};
+  const id=value=>value?.id ?? value;
+  const sceneId=id(speaker.scene), tokenId=id(speaker.token), actorId=id(speaker.actor);
+  if (sceneId && sceneId!==token.parent.id) return false;
+  if (tokenId && tokenId!==token.id) return false;
+  if (actorId && actorId!==token.actor.id) return false;
+  // A linked character may roll from its sheet without a token speaker.
+  return Boolean(tokenId || actorId);
+}
+
 function receiveRoll(roll,userId) {
   if (!game.users.activeGM?.isSelf || !roll.rolls?.length) return;
   const id=roll.getFlag(ID,"checkId");
@@ -161,9 +187,11 @@ function receiveRoll(roll,userId) {
   if (!request?.author?.isGM || !req?.record || !userId || roll.author?.id!==userId) return;
   const record=game.messages.get(req.record);
   const job=record?.getFlag(ID,"job");
-  if (!record?.author?.isGM || !job || record.getFlag(ID,"completed") || job.token!==req.token
-    || !allowed(fromUuidSync(job.token)?.actor,game.users.get(userId)) || job.check.key!==req.key || job.check.kind!==req.kind
-    || roll.speaker?.token!==job.check.tokenId || job.token!=="Scene."+roll.speaker?.scene+".Token."+roll.speaker.token) return;
+  if (!record?.author?.isGM || !job || record.getFlag(ID,"completed") || job.token!==req.token) return;
+  const token=fromUuidSync(job.token);
+  if (!token?.actor || !matchesSpeaker(roll,token)
+    || !allowed(token.actor,game.users.get(userId)) || job.check.key!==req.key || job.check.kind!==req.kind
+    || token.id!==job.check.tokenId) return;
   resolving.add(id);
   void finishCheck(request,record,job,roll).catch(error).finally(()=>resolving.delete(id));
 }
@@ -179,6 +207,7 @@ Hooks.on("ready",recoverChecks);
 Hooks.on("userConnected",()=>setTimeout(recoverChecks,0));
 
 function describeRoll(roll,job) {
+  if (!roll) return "Manual decision · DC "+job.check.dc+" · Check the public roll in chat.";
   const visible=roll.isContentVisible!==false && (!roll.whisper?.length || roll.whisper.includes(game.user.id) || roll.author.isSelf);
   if (!visible) return "Roll private or unavailable · DC "+job.check.dc;
   const {check}=job;
@@ -200,16 +229,22 @@ async function finishCheck(request,record,job,roll) {
   const detail="<p><strong>"+esc(token?.name ?? "Missing token")+"</strong> · "+esc(job.name)+"</p><p>"+describeRoll(roll,job)+"</p>";
   const valid=()=>tile && token && tile.parent===token.parent && generation(tile)===epoch
     && tile.parent.tiles.get(tile.id)===tile && tile.parent.tokens.get(token.id)===token
-    && !tile.getFlag(ID,"triggered") && !tile.getFlag(ID,"disarmed") && allowed(token.actor,game.users.get(roll.author.id));
-  await request.update({content:trapCard(title,"<p>"+esc(token?.name ?? "Missing token")+" · Rolled</p>")}).catch(error);
+    && !tile.getFlag(ID,"triggered") && !tile.getFlag(ID,"disarmed") && (roll ? allowed(token.actor,game.users.get(roll.author.id)) : game.user.isGM);
+  if (roll) await request.update({content:trapCard(title,"<p>"+esc(token?.name ?? "Missing token")+" · Rolled</p>")}).catch(error);
   let outcome;
   if (disarm && valid()) {
     outcome=await foundry.applications.api.DialogV2.wait({
       window:{title:"Disarm attempt"},content:"<p><strong>"+esc(tile.name || "Trap")+" · "+esc(tile.parent.name)+"</strong></p>"+detail,rejectClose:false,
-      buttons:[{action:"disarm",label:"Disarm Trap"},{action:"leave",label:"Leave Armed",default:true},{action:"trigger",label:"Trigger Trap"}]
+      buttons:[
+        {action:"disarm",label:"Disarm Trap",callback:()=>"disarm"},
+        {action:"leave",label:"Leave Armed",default:true,callback:()=>"leave"},
+        {action:"trigger",label:"Trigger Trap",callback:()=>"trigger"}
+      ]
     });
   }
   if (!game.users.activeGM?.isSelf || record.getFlag(ID,"completed")) return;
+  if (!roll && !outcome) return;
+  if (!roll) await request.update({content:trapCard(title,"<p>Resolved by the GM.</p>")});
   const stale=disarm && !valid();
   await record.update({["flags."+ID+".completed"]:true,content:trapCard(title,detail+(stale?"<p>Trap or token changed. No action taken.</p>":""))});
   if (!game.users.activeGM?.isSelf) return;

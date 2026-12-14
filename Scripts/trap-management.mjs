@@ -7,7 +7,7 @@ import { drawTrapArea, placeSpellArea } from "./trap-creation.mjs";
 import { configureSpellTrap, privateSpellEntry, removeLegacySpellRegion, spellEffectGeometry, spellTrapPayload, storePrivateSpell, updateSpellBehavior } from "./spell-trap.mjs";
 import { SLIDING_WALL, openSlidingWall, slidingWallIsClosed } from "./sliding-wall.mjs";
 import { SUMMONING_TRAP, configureSummoningTrap, resetSummoningTrap, summoningSettings, summoningState } from "./summoning-trap.mjs";
-import { canPlayFreeJB2a, isFreeJB2aVideo, publishTrapAnimation, trapJB2aVideo } from "./trap-effects.mjs";
+import { canPlayFreeJB2a, publishTrapAnimation, trapJB2aVideo } from "./trap-effects.mjs";
 const ID = "trap-animator";
 const handlers = new Map();
 const movements = new Map();
@@ -369,36 +369,24 @@ async function manageTrap(tile) {
           callback:(_event, button) => ({target:button.form.elements.affected?.value ?? "none"})
         }, {action:"disarm", label:"Disarm"});
       }
-      buttons.push({action:"reset", label:"Reset Trap"}, {
-        action:"animation", label:"Save Animation",
-        callback:(_event, button) => ({video:button.form.querySelector('[name="jb2aVideo"]').value.trim()})
-      }, {action:"cancel", label:"Cancel"});
+      buttons.push({action:"reset", label:"Reset Trap"}, {action:"cancel", label:"Cancel"});
       const actorPicker = `<div class="form-group"><label for="trap-target">Affected actor</label>
         <select id="trap-target" name="affected">
           <option value="none">No actor</option>
           ${area ? '<option value="area">All in area</option>' : ""}
           ${selectable ? actorOptions : ""}
         </select></div>`;
-      const animationPicker = `<div class="form-group"><label>Free JB2A animation</label>
-        <file-picker name="jb2aVideo" type="video" noupload value="${escape(tile.getFlag(ID,"jb2aVideo"))}"></file-picker>
-        <p class="hint">Leave blank to use the trap type’s default. Choose a WebM under modules/JB2A_DnD5e to override it.</p></div>`;
       const trapContent = triggered ? `<p><strong>Triggered.</strong> Use Reset Trap to rearm.</p>${wallNote}`
         : disarmed ? `<p>Disarmed. Use Reset Trap to arm it again.</p>${wallNote}`
         : `<p>Armed.</p>${wallNote}${summonNote}${actorPicker}`;
       const choice = await foundry.applications.api.DialogV2.wait({
         window:{title:"Manage Trap"}, rejectClose:false, buttons,
-        content:trapContent + animationPicker
+        content:trapContent
       });
       if (choice === "disarm") {
         await disarmOutcome(tile,"disarm");
       } else if (choice === "reset") {
         await resetTrap(tile);
-      } else if (typeof choice?.video === "string") {
-        if (choice.video && !isFreeJB2aVideo(choice.video)) {
-          return ui.notifications.warn("Choose a WebM from the free JB2A module (modules/JB2A_DnD5e).");
-        }
-        if (choice.video) await tile.setFlag(ID,"jb2aVideo",choice.video);
-        else await tile.unsetFlag(ID,"jb2aVideo");
       } else if (choice?.target) {
         if (unavailable(tile)) return ui.notifications.warn("Reset the trap before triggering it.");
         const targetMode = choice.target;
@@ -493,7 +481,7 @@ async function expireRequests(tile,messages) {
     else if (m.getFlag(ID,"proposal")?.tile===tile.uuid && m.getFlag(ID,"spikePending")) update[`flags.${ID}.spikePending`]=null;
     else if (m.getFlag(ID,"saveTile")===tile.uuid && m.getFlag(ID,"saveToken")) update[`flags.${ID}.saveToken`]=null;
     else continue;
-    const content=m.content?.replace(/<button\b[^>]*data-(?:trap-check|spike-save|trap-animator-save)\b[^>]*>[\s\S]*?<\/button>/gi,"") ?? "";
+    const content=m.content?.replace(/<button\b[^>]*data-(?:trap-check|resolve-disarm|spike-save|trap-animator-save)\b[^>]*>[\s\S]*?<\/button>/gi,"") ?? "";
     await m.update({...update,content:content.replace("Awaiting roll","Cancelled")+"<p><em>Request expired.</em></p>"});
   }
 }
