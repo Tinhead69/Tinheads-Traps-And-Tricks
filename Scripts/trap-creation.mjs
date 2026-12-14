@@ -21,6 +21,16 @@ Hooks.on("getSceneControlButtons", controls => {
       ui.notifications.error(error.message || "Trap Animator could not create the trap.");
     })
   };
+  controls.tiles.tools.snapTrapAreas = {
+    name:"snapTrapAreas",
+    title:"Snap trap areas to grid (square grids)",
+    icon:"fa-solid fa-border-all",
+    order:controls.tiles.tools.createTrap.order + 1,
+    toggle:true,
+    visible:game.user.isGM,
+    active:game.settings.get(ID,"snapTrapAreas"),
+    onChange:(_event, active) => game.settings.set(ID,"snapTrapAreas",active)
+  };
 });
 
 Hooks.on("canvasTearDown", () => cancelPlacement?.());
@@ -44,7 +54,12 @@ async function createTrap() {
     Object.assign(settings,{...summon,activationMethod:settings.activationMethod});
   }
   canvas.tiles.activate();
-  ui.notifications.info("Drag the trap area on the map. Escape cancels placement.");
+  if (game.settings.get(ID,"snapTrapAreas") && !canvas.grid.isSquare) {
+    ui.notifications.warn("Trap snapping needs a square grid. Using freehand placement on this scene.");
+  }
+  ui.notifications.info(snapEnabled()
+    ? "Click a cell or drag across cells to place the trap. Escape cancels placement."
+    : "Drag the trap area on the map. Escape cancels placement.");
   const bounds = await drawTrapArea();
   if (!bounds || !canvas.ready || canvas.scene !== scene || canvas.level !== level) return;
   if (type === "summoningTrap") {
@@ -84,7 +99,19 @@ export function placeSpellArea(area, scene, tileCenter) {
   return drawTrapArea((origin, pointer) => spellAreaShape(area, centered ? tileCenter : origin, pointer, pixelsPerUnit));
 }
 
+function snapEnabled() {
+  return canvas.grid.isSquare && game.settings.get(ID,"snapTrapAreas");
+}
+
+function gridBounds(a,b,grid) {
+  const {x,y} = grid.getTopLeftPoint({x:Math.min(a.x,b.x),y:Math.min(a.y,b.y)});
+  // A drag ending exactly on a grid line stops there in either direction.
+  const cells = distance => Math.max(1, Math.ceil(distance / grid.size));
+  return {x,y,width:cells(Math.max(a.x,b.x)-x)*grid.size,height:cells(Math.max(a.y,b.y)-y)*grid.size};
+}
+
 export function drawTrapArea(makeSpellShape) {
+  const snap = !makeSpellShape && snapEnabled();
   const stage = canvas.stage;
   const rect = canvas.dimensions.rect;
   const overlay = new PIXI.Graphics();
@@ -112,9 +139,10 @@ export function drawTrapArea(makeSpellShape) {
     };
     const pointAt = event => {
       const point = event.getLocalPosition(stage);
+      if (snap) return {x:point.x,y:point.y};
       return { x: Math.round(point.x), y: Math.round(point.y) };
     };
-    const areaAt = point => ({
+    const areaAt = point => snap ? gridBounds(origin,point,canvas.grid) : ({
       x: Math.min(origin.x, point.x), y: Math.min(origin.y, point.y),
       width: Math.abs(point.x - origin.x), height: Math.abs(point.y - origin.y)
     });
@@ -123,9 +151,11 @@ export function drawTrapArea(makeSpellShape) {
     overlay.on("pointerdown", event => {
       event.stopPropagation();
       if (event.button === 2) return cancel();
-      if (event.button === 0) origin = pointAt(event);
+      if (event.button !== 0) return;
+      origin = pointAt(event);
+      if (snap) preview(event);
     });
-    overlay.on("pointermove", event => {
+    function preview(event) {
       if (!origin) return;
       event.stopPropagation();
       const pointer = pointAt(event);
@@ -142,7 +172,8 @@ export function drawTrapArea(makeSpellShape) {
         overlay.drawRect(area.x, area.y, area.width, area.height);
       }
       overlay.endFill();
-    });
+    }
+    overlay.on("pointermove", preview);
     const drop = event => {
       if (!origin) return;
       event.stopPropagation();
