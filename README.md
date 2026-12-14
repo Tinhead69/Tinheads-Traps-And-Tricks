@@ -83,16 +83,16 @@ Use **Activation method** when creating a trap or editing its trigger Region beh
 
 On the **Tiles** layer, click **Create Trap**, select **Poison Gas**, set **Gas radius** in scene distance units, and draw the trigger area. The gas covers a separate circular region centered on the trigger tile. The default radius is 10 scene units. To resize it later, edit the circle in the **Poison Gas Cloud** region. Gas traps created before the radius setting retain their combined region. The default D&D 5e save is Constitution DC 15. When a token enters or the GM requests manual activation, the GM gets one confirmation card for the trap. When the GM triggers it, every token inside the region saves immediately. In combat, the cloud remains active for the activation round and the next two rounds. Combatants ending their turns inside the region save while it is active. Outside combat, each activation prompts only the initial area saves. Disarming or resetting the trap clears the active cloud. The GM adjudicates the effect of each failed save.
 
-## Investigate and disarm traps (0.4.1)
+## Investigate and disarm traps (0.4.2)
 
 The GM handles initial Perception checks as usual. When a character examines a trap, right-click its area on the map. **Manage Trap** and **Edit Trap** appear on the left. **Investigate Trap**, **Disarm Trap** and **Reset Trap** appear on the right. If a token covers the trap, switch to the Tiles layer first.
 
-1. Choose **Investigate Trap**, select a scene token and its player, set the DC and click **Send Roll**. The private request omits the trap name and DC. The GM gets the result and decides what to reveal. Investigation leaves the trap unchanged.
+1. Choose **Investigate Trap**, select a scene token, set the DC and click **Send Roll**. The public request omits the trap name and DC. The GM gets the result and decides what to reveal. Investigation leaves the trap unchanged.
 2. Choose **Disarm Trap** for an armed trap. Select a skill, ability or available tool. For a tool, select the governing ability as well. Set the DC and send the request.
-3. The recipient clicks **Roll Check** to use the actor’s normal D&D 5e roll dialog. Foundry controls roll visibility. A self-only roll may leave the result unavailable to the GM.
+3. An owner of the selected actor or the GM clicks **Roll Public Check**. The request and dice result appear in public chat. The trap identity, DC, comparison and outcome controls remain private to the GM.
 4. After the disarm roll, the active GM chooses **Disarm Trap**, **Leave Armed** or **Trigger Trap**, regardless of success or failure. Closing the dialog leaves the trap alone. Triggering immediately uses the acting token and the trap’s normal effect area, saves and damage. It does not ask for a second confirmation.
 
-The recipient list shows online owners of the selected actor and **GM (roll here)**. The GM can roll for an NPC or an offline player. The private GM card shows each visible roll against the DC and reports the ability used when supplied by the system. A single decision resolves the attempt.
+The GM can roll for an NPC or an offline player. The private GM card shows each visible roll against the DC and reports the ability used when supplied by the system. A single decision resolves the attempt.
 
 Keep the GM card, player request and roll in chat until the check is resolved. These messages allow the active GM to recover outstanding checks after a reload or GM change. Requests created before v0.4.1 need to be sent again after upgrading. Resetting the trap invalidates earlier disarm decisions, including an open trap selection dialog.
 

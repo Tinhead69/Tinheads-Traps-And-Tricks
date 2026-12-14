@@ -42,7 +42,6 @@ export async function requestCheck(tile,disarm) {
   const check = await foundry.applications.api.DialogV2.wait({
     window:{title:disarm ? "Disarm Trap" : "Investigate Trap"},rejectClose:false,
     content:`<div class="form-group"><label>Actor</label><select name="subject"></select></div>
-      <div class="form-group"><label>Send to</label><select name="recipient"></select></div>
       ${disarm ? `<div class="form-group"><label>Check type</label><select name="kind">
         <option value="skill">Skill</option><option value="ability">Ability</option><option value="tool">Tool</option></select></div>
         <div class="form-group"><label>Check</label><select name="check"></select></div>
@@ -53,13 +52,12 @@ export async function requestCheck(tile,disarm) {
     render:(_event,dialog)=>{
       const f=dialog.element.querySelector("form") ?? dialog.element;
       const el=name=>f.querySelector('[name="'+name+'"]');
-      const subject=el("subject"), recipient=el("recipient"), kind=el("kind"), check=el("check"), ability=el("ability");
+      const subject=el("subject"), kind=el("kind"), check=el("check"), ability=el("ability");
       choices(subject,tokens.map(t=>[t.id,tokens.some(o=>o!==t && o.name===t.name) ? t.name+" ("+t.x+", "+t.y+")" : t.name]),
         tokens.find(t=>t.actor.hasPlayerOwner)?.id);
       function selectedActor() {
         const actor=scene.tokens.get(subject.value)?.actor;
         if (!actor) {
-          choices(recipient,[]);
           if (check) choices(check,[]);
           ui.notifications.warn("That token was removed. Choose another actor.");
         }
@@ -81,8 +79,6 @@ export async function requestCheck(tile,disarm) {
       function updateActor() {
         const actor=selectedActor();
         if (!actor) return;
-        const owners=game.users.filter(u=>!u.isGM && u.active && allowed(actor,u));
-        choices(recipient,[...owners.map(u=>[u.id,u.name]),[game.user.id,"GM (roll here)"]]);
         if (disarm) updateCheck();
       }
       subject.addEventListener("change",updateActor);
@@ -93,19 +89,18 @@ export async function requestCheck(tile,disarm) {
     buttons:[{action:"send",label:"Send Roll",default:true,callback:(_event,b)=>{
       const f=b.form.elements;
       if (!b.form.reportValidity() || (disarm && !f.check.value)) throw new Error("Choose a check and enter a positive whole DC.");
-      return {tokenId:f.subject.value,userId:f.recipient.value,kind:disarm?f.kind.value:"skill",
+      return {tokenId:f.subject.value,kind:disarm?f.kind.value:"skill",
         key:disarm?f.check.value:"inv",ability:f.ability?.value,dc:f.dc.valueAsNumber};
     }},{action:"cancel",label:"Cancel",callback:()=>null}]
   });
   if (!check || !game.users.activeGM?.isSelf) return;
-  const token=scene.tokens.get(check.tokenId), user=game.users.get(check.userId);
-  if (user && !user.isGM && !user.active) return ui.notifications.warn("The recipient went offline. Choose another recipient.");
-  if (!token?.actor || !user || !allowed(token.actor,user) || epoch!==generation(tile) || scene.tiles.get(tile.id)!==tile)
+  const token=scene.tokens.get(check.tokenId);
+  if (!token?.actor || epoch!==generation(tile) || scene.tiles.get(tile.id)!==tile)
     return ui.notifications.warn("The scene or actor changed. Please request a new check.");
   const name=checks(token.actor,check.kind).find(([k])=>k===check.key)?.[1];
   if (!name) return ui.notifications.warn("That check is unavailable for this actor.");
   const text=check.kind==="tool" ? name+" ("+SAVE_ABILITIES[check.ability]+")" : name;
-  const {userId,kind,key,ability}=check;
+  const {kind,key,ability}=check;
   const title=disarm?"Disarm attempt":"Investigation check";
   const Chat=CONFIG.ChatMessage.documentClass;
   const record=await Chat.create({
@@ -116,10 +111,10 @@ export async function requestCheck(tile,disarm) {
   if (!record) return;
   try {
     const message=await Chat.create({
-      whisper:[...new Set([userId,game.user.id])],
-      content:trapCard(title,"<p>"+esc(token.name)+" · "+esc(text)+"</p>",'<button type="button" data-trap-check>Roll Check</button>'),
-      flags:{[ID]:{check:{userId,kind,key,ability,token:token.uuid,record:record.id}}}
-    });
+      whisper:[],
+      content:trapCard(title,"<p>"+esc(token.name)+" · "+esc(text)+"</p>",'<button type="button" data-trap-check>Roll Public Check</button>'),
+      flags:{[ID]:{check:{kind,key,ability,token:token.uuid,record:record.id}}}
+    },{messageMode:"public"});
     if (!message) throw new Error("Could not create the roll request.");
   } catch (e) {
     await record.delete();
@@ -131,9 +126,10 @@ Hooks.on("renderChatMessageHTML",(message,html)=>{
   const button=html.querySelector("[data-trap-check]");
   if (!button) return;
   const req=message.getFlag(ID,"check");
-  button.disabled=!message.author?.isGM || req?.userId!==game.user.id || rolling.has(message.id);
+  const actor=req?.token && fromUuidSync(req.token)?.actor;
+  button.disabled=!message.author?.isGM || !allowed(actor,game.user) || rolling.has(message.id);
   button.addEventListener("click",async()=>{
-    if (button.disabled || !message.author?.isGM || req?.userId!==game.user.id || rolling.has(message.id)) return;
+    if (button.disabled || !message.author?.isGM || !req || rolling.has(message.id)) return;
     button.disabled=true;
     rolling.add(message.id);
     try {
@@ -144,7 +140,7 @@ Hooks.on("renderChatMessageHTML",(message,html)=>{
       if (!method || !checks(actor,req.kind).some(([key])=>key===req.key)) throw new Error("Check unavailable.");
       const config={[req.kind]:req.key};
       if (req.kind==="tool") config.ability=req.ability;
-      const rolls=await actor[method](config,{}, {data:{
+      const rolls=await actor[method](config,{}, {rollMode:"public",data:{
         speaker:CONFIG.ChatMessage.documentClass.getSpeaker({actor,token,scene:token.parent}),
         flags:{[ID]:{checkId:message.id}}
       }});
@@ -155,18 +151,18 @@ Hooks.on("renderChatMessageHTML",(message,html)=>{
 });
 
 // Keep the DC and trap reference off the player-facing message. Resolve only
-// requests issued by a GM, against the intended recipient and scene token.
+// requests issued by a GM, against the selected scene token and its current owners.
 function receiveRoll(roll,userId) {
   if (!game.users.activeGM?.isSelf || !roll.rolls?.length) return;
   const id=roll.getFlag(ID,"checkId");
   if (!id || resolving.has(id)) return;
   const request=game.messages.get(id);
   const req=request?.getFlag(ID,"check");
-  if (!request?.author?.isGM || !req?.record || userId!==req.userId || roll.author?.id!==userId) return;
+  if (!request?.author?.isGM || !req?.record || !userId || roll.author?.id!==userId) return;
   const record=game.messages.get(req.record);
   const job=record?.getFlag(ID,"job");
   if (!record?.author?.isGM || !job || record.getFlag(ID,"completed") || job.token!==req.token
-    || job.check.userId!==userId || job.check.key!==req.key || job.check.kind!==req.kind
+    || !allowed(fromUuidSync(job.token)?.actor,game.users.get(userId)) || job.check.key!==req.key || job.check.kind!==req.kind
     || roll.speaker?.token!==job.check.tokenId || job.token!=="Scene."+roll.speaker?.scene+".Token."+roll.speaker.token) return;
   resolving.add(id);
   void finishCheck(request,record,job,roll).catch(error).finally(()=>resolving.delete(id));
@@ -198,13 +194,13 @@ function describeRoll(roll,job) {
 }
 
 async function finishCheck(request,record,job,roll) {
-  const {epoch,check,title,disarm}=job;
+  const {epoch,title,disarm}=job;
   const [tile,token]=await Promise.all([fromUuid(job.tile),fromUuid(job.token)]);
   if (!game.users.activeGM?.isSelf || record.getFlag(ID,"completed")) return;
   const detail="<p><strong>"+esc(token?.name ?? "Missing token")+"</strong> · "+esc(job.name)+"</p><p>"+describeRoll(roll,job)+"</p>";
   const valid=()=>tile && token && tile.parent===token.parent && generation(tile)===epoch
     && tile.parent.tiles.get(tile.id)===tile && tile.parent.tokens.get(token.id)===token
-    && !tile.getFlag(ID,"triggered") && !tile.getFlag(ID,"disarmed") && allowed(token.actor,game.users.get(check.userId));
+    && !tile.getFlag(ID,"triggered") && !tile.getFlag(ID,"disarmed") && allowed(token.actor,game.users.get(roll.author.id));
   await request.update({content:trapCard(title,"<p>"+esc(token?.name ?? "Missing token")+" · Rolled</p>")}).catch(error);
   let outcome;
   if (disarm && valid()) {
