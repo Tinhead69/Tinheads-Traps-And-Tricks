@@ -353,7 +353,7 @@ Hooks.on("renderChatMessageHTML", (message, html) => {
   });
 });
 
-async function triggerDartWall({ tile, tokens = [], action }) {
+async function triggerDartWall({ tile, tokens = [], action, noActor }) {
   const scene = tile.parent;
   const gridSize = scene.dimensions.size;
   const settings = action.data ?? {};
@@ -388,6 +388,12 @@ async function triggerDartWall({ tile, tokens = [], action }) {
     wallSpread = { x: dx * spread, y: dy * spread };
   }
 
+  if (noActor) {
+    await publishTrapAnimation(tile, {sceneId:scene.id, origin:launch, wallSpread,
+      target:{x:tileCenter.x,y:tileCenter.y,elevation:tile.elevation ?? 0},
+      noActor:true,levels:Array.from(tile.levels ?? [])});
+    return;
+  }
   for (const token of new Set(tokens)) {
     if (!(token instanceof CONFIG.Token.documentClass) || token.parent !== scene) continue;
     const center = token.getCenterPoint();
@@ -499,13 +505,14 @@ async function playOnViewedScene(effect) {
     return;
   }
   const { origin, target, tokenId, wallSpread } = effect;
-  const token = canvas.scene.tokens.get(tokenId);
-  if (!token) return;
+  const token = tokenId ? canvas.scene.tokens.get(tokenId) : null;
+  if (!token && !effect.noActor) return;
+  if (effect.noActor && effect.levels?.length && !effect.levels.includes(canvas.level?.id)) return;
   const scene = canvas.scene;
   const level = canvas.level;
-  await token.object?.movementAnimationPromise;
+  await token?.object?.movementAnimationPromise;
   if (!canvas.ready || canvas.scene !== scene || canvas.level !== level) return;
-  if (!game.user.isGM && (token.hidden || (!token.isOwner && !token.object?.isVisible))) return;
+  if (token && !game.user.isGM && (token.hidden || (!token.isOwner && !token.object?.isVisible))) return;
   if (![origin?.x, origin?.y, target?.x, target?.y, target?.elevation].every(Number.isFinite)) return;
 
   const spread = [wallSpread?.x, wallSpread?.y].every(Number.isFinite) ? wallSpread : undefined;
@@ -740,7 +747,7 @@ async function requestGasSave(token, settings) {
   }
 }
 
-registerTrap("poisonGas", async ({tile, action}) => {
+registerTrap("poisonGas", async ({tile, action, noActor}) => {
   const combat = gasCombat(tile.parent);
   if (gasIsActive(tile, combat, combat?.round)) return;
   const targets = new Set();
@@ -756,7 +763,7 @@ registerTrap("poisonGas", async ({tile, action}) => {
     }
   }
   const settings = action.data;
-  if (combat) {
+  if (combat && !noActor) {
     await tile.setFlag(ID, "gasCloud", {
       combatId:combat.id, startRound:combat.round,
       generation:tile.getFlag(ID, "disarmGeneration") ?? 0, settings
@@ -766,17 +773,17 @@ registerTrap("poisonGas", async ({tile, action}) => {
     const effect = {type:"poisonGas", sceneId:tile.parent.id, tileId:tile.id, regionIds};
     await publishTrapAnimation(tile, effect);
   }
-  for (const token of targets) await requestGasSave(token, settings);
+  if (!noActor) for (const token of targets) await requestGasSave(token, settings);
 });
 
 registerTrap("dart", triggerDartWall);
 registerTrap("spell", postSpellTrap);
 registerTrap("slidingWall", closeSlidingWall);
 registerTrap("summoningTrap", triggerSummoningTrap);
-for (const [type,info] of Object.entries(areaTraps)) registerTrap(type, async ({tile,behavior,action}) => {
+for (const [type,info] of Object.entries(areaTraps)) registerTrap(type, async ({tile,behavior,action,noActor}) => {
   const region = behavior.region;
   const levels = Array.from(region.levels ?? []);
-  const targets = [...region.tokens].filter(token => token.actor);
+  const targets = noActor ? [] : [...region.tokens].filter(token => token.actor);
   await publishTrapAnimation(tile,{type,levels});
   const settings = action.data;
   if (game.system.id === "dnd5e" && (settings.requestSave ?? true)) {

@@ -9,3 +9,9 @@ Both default to a pressure plate. Trigger manually from Manage Trap without sele
 ## Snap trap areas to grid (0.3.1)
 
 On the Tiles toolbar, use Foundry’s built-in **Snap to Vertices** toggle. Turn it on to click one square or drag across whole squares. Turn it off for freehand rectangles. It also applies to summoning areas. Hex and gridless scenes use freehand placement. Spell aiming and sliding wall endpoints remain free.
+
+## Manual activation (0.3.2)
+
+In Manage Trap, choose No actor to activate without saves or spell automation. Pits still open, walls still move and summons still appear. Darts aim at the trap centre. Gas plays its animation without leaving an active cloud.
+
+For a targeted trap, choose a character or NPC on the scene. For an area trap, choose All in area to resolve against occupants. Click Trigger Manually and confirm on the GM chat card.

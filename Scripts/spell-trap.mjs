@@ -444,7 +444,7 @@ async function runSpellAutomation(spell, targets, geometry, scene, {hideTemplate
   return !workflow.aborted && workflow.outcome !== "invalid" ? "complete" : "unconfirmed";
 }
 
-export async function postSpellTrap({tile,tokens,action,behavior = null}) {
+export async function postSpellTrap({tile,tokens,action,behavior = null,noActor}) {
   behavior ??= await fromUuid(action.data.behaviorUuid);
   const payload = spellTrapPayload(behavior);
   const {spell,effectRegionId,notes} = payload;
@@ -460,21 +460,22 @@ export async function postSpellTrap({tile,tokens,action,behavior = null}) {
   },{parent:scene}) : null;
   region?.updateShapeConstraints();
   const levels = new Set(geometry?.levels ?? []);
-  const targets = region ? [...scene.tokens].filter(token => {
+  const targets = noActor ? [] : region ? [...scene.tokens].filter(token => {
     const levelId = token.level?.id ?? token.level;
     if (!token.actor || (levels.size && levelId && !levels.has(levelId))) return false;
     return token.testInsideRegion(region) || region.testPoint(token.getCenterPoint());
   })
     : tokens[0]?.actor ? [tokens[0]] : [];
-  if (!region && !targets.length) return ui.notifications.warn("This spell glyph needs one triggering token.");
+  if (!noActor && !region && !targets.length) return ui.notifications.warn("This spell glyph needs one triggering token.");
   const visualLevels = Array.from(behavior.parent?.levels ?? []);
   const lightning = (!payload.area?.shape || payload.area.shape === "line")
     && lightningBoltAnimation(tile,spell,geometry,visualLevels);
   if (lightning) {
     await publishTrapAnimation(tile,lightning);
-  } else if (!await playGlyphWithAutomatedAnimations({tile,spell,tokens,targets,region}) && canPlayFreeJB2a()) {
+  } else if ((noActor || !await playGlyphWithAutomatedAnimations({tile,spell,tokens,targets,region})) && canPlayFreeJB2a()) {
     await publishTrapAnimation(tile,spellTrapAnimation(tile,spell,geometry,visualLevels));
   }
+  if (noActor) return "Glyph triggered without targets";
   let automation;
   try { automation = await runSpellAutomation(spell,targets,geometry,scene,{hideTemplateOnMap:!!lightning}); }
   catch (error) {
