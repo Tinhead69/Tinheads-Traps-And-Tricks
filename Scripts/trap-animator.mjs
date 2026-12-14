@@ -133,7 +133,7 @@ Hooks.once("init", () => {
         if (!game.users.activeGM?.isSelf || data.skipped || this.areaRole === "trigger") return;
         const tile = sceneDocumentById(this.scene.tiles, this.tileId);
         if (tile && gasIsActive(tile, data.combat, data.round)) {
-          await requestGasSave(data.token, tile.getFlag(ID, "gasCloud").settings);
+          await requestGasSave(data.token, tile.getFlag(ID, "gasCloud").settings,tile);
         }
       }
     };
@@ -427,7 +427,7 @@ async function triggerDartWall({ tile, tokens = [], action, noActor }) {
     await publishTrapAnimation(tile, effect);
 
     if (game.system.id === "dnd5e" && (settings.requestSave ?? true)) {
-      await requestSavingThrow(token, getSaveDC(settings.saveDC), "Dart Wall", settings.saveAbility);
+      await requestSavingThrow(token, getSaveDC(settings.saveDC), "Dart Wall", settings.saveAbility,null,tile);
     }
   }
 }
@@ -442,7 +442,7 @@ function getSaveDC(value) {
   return Number.isSafeInteger(dc) && dc > 0 ? dc : DEFAULT_SAVE_DC;
 }
 
-async function requestSavingThrow(token, dc, name = "Dart Wall", saveAbility = "dex", damage = null) {
+async function requestSavingThrow(token, dc, name = "Dart Wall", saveAbility = "dex", damage = null, tile = null) {
   const ability = getSaveAbility(saveAbility);
   const parts = damage ? [damage].flat() : [];
   const abilityName = SAVE_ABILITIES[ability];
@@ -464,7 +464,7 @@ async function requestSavingThrow(token, dc, name = "Dart Wall", saveAbility = "
     content: trapCard(name, `<p>DC ${dc} ${abilityName} saving throw</p>${parts.length ? "<p>On failure, take " + parts.map(d=>d.formula+" "+d.type).join(" and ") + " damage.</p>" : ""}`,
       `<button type="button" data-trap-animator-save>Roll ${abilityName} Save</button>`),
     whisper,
-    flags: { [ID]: { saveToken: token.uuid, saveDC: dc, saveAbility: ability } }
+    flags: { [ID]: { saveToken: token.uuid, saveTile:tile?.uuid, saveDC: dc, saveAbility: ability } }
   });
 }
 
@@ -766,9 +766,9 @@ function gasIsActive(tile, combat, round) {
     && round < cloud.startRound + GAS_DURATION_ROUNDS;
 }
 
-async function requestGasSave(token, settings) {
+async function requestGasSave(token, settings,tile) {
   if (game.system.id === "dnd5e" && (settings.requestSave ?? true)) {
-    await requestSavingThrow(token, getSaveDC(settings.saveDC), "Poison Gas", settings.saveAbility ?? "con");
+    await requestSavingThrow(token, getSaveDC(settings.saveDC), "Poison Gas", settings.saveAbility ?? "con",null,tile);
   }
 }
 
@@ -798,7 +798,7 @@ registerTrap("poisonGas", async ({tile, action, noActor}) => {
     const effect = {type:"poisonGas", sceneId:tile.parent.id, tileId:tile.id, regionIds};
     await publishTrapAnimation(tile, effect);
   }
-  if (!noActor) for (const token of targets) await requestGasSave(token, settings);
+  if (!noActor) for (const token of targets) await requestGasSave(token, settings,tile);
 });
 
 registerTrap("dart", triggerDartWall);
@@ -813,7 +813,7 @@ for (const [type,info] of Object.entries(areaTraps)) registerTrap(type, async ({
   const settings = action.data;
   if (game.system.id === "dnd5e" && (settings.requestSave ?? true)) {
     for (const token of targets) await requestSavingThrow(token,getSaveDC(settings.saveDC),info.name,settings.saveAbility,
-      {formula:"2d6",type:info.damage});
+      {formula:"2d6",type:info.damage},tile);
   }
 });
 registerTrap("pit", async ({tile,tokens,action}) => {
@@ -823,14 +823,14 @@ registerTrap("pit", async ({tile,tokens,action}) => {
   const effects = pitEffects(settings);
   for (const token of tokens) {
     if (settings.requestSave ?? true) {
-      await requestSavingThrow(token,getSaveDC(settings.saveDC),(settings.spikes ? "Spiked Pit" : "Pit Trap")+" · "+effects.pitDepth+" ft",settings.saveAbility,effects.damage);
+      await requestSavingThrow(token,getSaveDC(settings.saveDC),(settings.spikes ? "Spiked Pit" : "Pit Trap")+" · "+effects.pitDepth+" ft",settings.saveAbility,effects.damage,tile);
     } else if (effects.spike) {
-      await requestSavingThrow(token,effects.spikeDC,"Pit Spikes",effects.spikeSave,effects.spike);
+      await requestSavingThrow(token,effects.spikeDC,"Pit Spikes",effects.spikeSave,effects.spike,tile);
     }
   }
 });
 
-registerTrap("pitSpikeSave", async ({tokens,action}) => {
+registerTrap("pitSpikeSave", async ({tile,tokens,action}) => {
   const effects = pitEffects(action.data);
-  if (effects.spike) await requestSavingThrow(tokens[0],effects.spikeDC,"Pit Spikes",effects.spikeSave,effects.spike);
+  if (effects.spike) await requestSavingThrow(tokens[0],effects.spikeDC,"Pit Spikes",effects.spikeSave,effects.spike,tile);
 });

@@ -1,3 +1,4 @@
+import { removeUnusedSpell } from "./trap-maintenance.mjs";
 import { requestCheck, registerCheckOutcome } from "./trap-checks.mjs";
 import { pitSettings, pitEffects, trapCard } from "./trap-cards.mjs";
 import { trapEntries } from "./trap-markers.mjs";
@@ -21,10 +22,10 @@ function stale(tile, proposal) {
   return unavailable(tile) || (tile.getFlag(ID,"disarmGeneration") ?? 0) !== (proposal.generation ?? 0);
 }
 
-async function retireCards(tile, reason, except) {
-  for (const message of game.messages) {
+async function retireCards(tile, reason, except, messages=game.messages) {
+  for (const message of messages) {
     const p = message.getFlag(ID,"proposal");
-    if (message.id === except || !isGMMessage(message) || p?.tile !== tile.uuid || p.state !== "pending") continue;
+    if (message.id === except || !message.author?.isGM || p?.tile !== tile.uuid || p.state !== "pending") continue;
     movements.delete(message.id);
     await updateTrapCard(message, `<p><strong>${escape(p.name)}</strong> — ${reason}.</p>`)
       .catch(error => console.warn("Trap Animator | Could not retire confirmation",error));
@@ -194,7 +195,7 @@ Hooks.on("renderChatMessageHTML", (message, html) => {
           return ui.notifications.warn("The trap was reset or the token is missing.");
         await message.update({[`flags.${ID}.spikePending`]:null,
           content:trapCard(p.name,`<p>${escape(token.name)} · Spike save requested</p><p>${pitEffects(settings).summary}</p>`)});
-        await handlers.get("pitSpikeSave")({tokens:[token],action:{data:settings}});
+        await handlers.get("pitSpikeSave")({tile,tokens:[token],action:{data:settings}});
       } finally { busy.delete(message.id); }
     });
   }
@@ -297,7 +298,7 @@ async function editSpellTrap(tile, behavior) {
   if (choice.remove) {
     await updateSpellBehavior(behavior, behavior.system.activationMethod, {});
     if (oldRegion) await removeLegacySpellRegion(scene,oldRegion);
-    if (oldEntry) await oldEntry.delete();
+    if (oldEntry) await removeUnusedSpell(oldEntry.id);
     return;
   }
   const {spell,area,activationMethod,notes,reposition} = choice;
@@ -325,7 +326,7 @@ async function editSpellTrap(tile, behavior) {
     throw error;
   }
   if (oldRegion) await removeLegacySpellRegion(scene,oldRegion);
-  if (oldEntry) await oldEntry.delete();
+  if (oldEntry) await removeUnusedSpell(oldEntry.id);
 }
 
 Hooks.on("renderTileHUD", (hud,html) => {
@@ -418,21 +419,106 @@ async function manageTrap(tile) {
     } catch(error) { console.error("Trap Animator | Manage trap failed",error); ui.notifications.error(error.message); }
 }
 
-export async function resetTrap(tile) {
+Hooks.on("deleteTile",tile=>{
   if (!game.users.activeGM?.isSelf) return;
-  if (changing.has(tile.uuid)) return ui.notifications.warn("Wait for the trap to finish before resetting it.");
+  const messages=groupRequests().get(tile.uuid);
+  if (messages) return Promise.all([expireRequests(tile,messages),retireCards(tile,"Trap deleted",null,messages)]).catch(console.error);
+});
+
+let resetting=false;
+Hooks.on("getSceneControlButtons",controls=>{
+  const tools=controls.tiles?.tools;
+  if (!tools) return;
+  tools.resetAllTraps={
+    name:"resetAllTraps",title:"Reset All Traps",icon:"fa-solid fa-arrows-rotate",
+    order:Object.keys(tools).length,button:true,visible:game.user.isGM,
+    onChange:()=>resetAllTraps().catch(e=>{console.error(e);ui.notifications.error(e.message);})
+  };
+});
+
+async function resetAllTraps() {
+  if (resetting || !canvas.ready) return;
+  if (!game.users.activeGM?.isSelf) return ui.notifications.warn("Only the active GM can reset traps.");
+  const scene=canvas.scene;
+  const entries=trapEntries(scene,null,true);
+  if (!entries.length) return ui.notifications.info("No traps on this scene.");
+  resetting=true;
+  try {
+    const confirmed=await foundry.applications.api.DialogV2.confirm({
+      window:{title:"Reset All Traps"},defaultYes:false,
+      content:`<p>Reset <strong>${entries.length}</strong> ${entries.length===1?"trap":"traps"} on all levels of <strong>${escape(scene.name)}</strong>?</p>
+        <p>This rearms disarmed and triggered traps, closes pits, reopens sliding walls and cancels pending requests, gas clouds and queued summons. Creatures already summoned remain.</p>`
+    });
+    if (!confirmed || canvas.scene!==scene) return;
+    const requests=groupRequests();
+    let count=0;
+    for (const {tile} of entries) {
+      if (scene.tiles.get(tile.id)!==tile) continue;
+      try { if (await resetTrap(tile,true,requests.get(tile.uuid) ?? [])) count++; }
+      catch (e) { console.error("Trap Animator | Reset failed",tile.uuid,e); }
+    }
+    const result=`Reset ${count} of ${entries.length} traps on ${scene.name}.`;
+    if (count===entries.length) ui.notifications.info(result);
+    else ui.notifications.warn(result+" Check busy or missing traps and the console.");
+  } finally {resetting=false;}
+}
+
+// Index chat once for a scene reset, even when a dungeon has many traps.
+function groupRequests() {
+  const requests=new Map();
+  for (const m of game.messages) {
+    if (!m.author?.isGM) continue;
+    const record=m.getFlag(ID,"check")?.record;
+    const uuid=m.getFlag(ID,"proposal")?.tile ?? m.getFlag(ID,"job")?.tile ?? m.getFlag(ID,"saveTile")
+      ?? (record ? game.messages.get(record)?.getFlag(ID,"job")?.tile : null);
+    if (!uuid) continue;
+    if (!requests.has(uuid)) requests.set(uuid,[]);
+    requests.get(uuid).push(m);
+  }
+  return requests;
+}
+
+async function expireRequests(tile,messages) {
+  const jobs=new Set();
+  for (const m of messages) {
+    if (!m.author?.isGM) continue;
+    const job=m.getFlag(ID,"job");
+    if (job?.tile===tile.uuid && !m.getFlag(ID,"completed")) jobs.add(m.id);
+  }
+  for (const m of messages) {
+    if (!m.author?.isGM) continue;
+    const update={};
+    if (jobs.has(m.id)) update[`flags.${ID}.completed`]=true;
+    else if (jobs.has(m.getFlag(ID,"check")?.record)) update[`flags.${ID}.check`]=null;
+    else if (m.getFlag(ID,"proposal")?.tile===tile.uuid && m.getFlag(ID,"spikePending")) update[`flags.${ID}.spikePending`]=null;
+    else if (m.getFlag(ID,"saveTile")===tile.uuid && m.getFlag(ID,"saveToken")) update[`flags.${ID}.saveToken`]=null;
+    else continue;
+    const content=m.content?.replace(/<button\b[^>]*data-(?:trap-check|spike-save|trap-animator-save)\b[^>]*>[\s\S]*?<\/button>/gi,"") ?? "";
+    await m.update({...update,content:content.replace("Awaiting roll","Cancelled")+"<p><em>Request expired.</em></p>"});
+  }
+}
+
+export async function resetTrap(tile,quiet=false,messages=game.messages) {
+  if (!game.users.activeGM?.isSelf) return;
+  if (changing.has(tile.uuid)) {
+    if (!quiet) ui.notifications.warn("Wait for the trap to finish before resetting it.");
+    return false;
+  }
   changing.add(tile.uuid);
   try {
     await openSlidingWall(tile);
     await resetSummoningTrap(tile);
+    await expireRequests(tile,messages);
     await tile.update({
+      [`flags.${ID}.-=gasCloud`]:null,
       [`flags.${ID}.pitOpen`]:false,
       [`flags.${ID}.triggered`]:false,
       [`flags.${ID}.disarmed`]:false,
       [`flags.${ID}.disarmGeneration`]:(tile.getFlag(ID,"disarmGeneration") ?? 0) + 1
     });
-    await retireCards(tile,"Cancelled by Reset Trap");
-    ui.notifications.info("Trap reset and rearmed.");
+    await retireCards(tile,"Cancelled by Reset Trap",null,messages);
+    if (!quiet) ui.notifications.info("Trap reset and rearmed.");
+    return true;
   } finally { changing.delete(tile.uuid); }
 }
 registerCheckOutcome(disarmOutcome);

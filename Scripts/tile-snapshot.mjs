@@ -84,7 +84,7 @@ Hooks.on("updateTile", (tile, changes) => {
   if (!canvas.ready || tile.parent !== canvas.scene) return;
   const open = changes.flags?.[ID]?.[OPEN];
   if (!tile.getFlag(ID, OPEN) || !matchesFrame(tile, tile.getFlag(ID, FLAG)?.frame)) clearPit(tile.id);
-  else if (open) drawOpenPit(tile, true);
+  else if (open || changes.flags?.[ID]?.[FLAG]) drawOpenPit(tile, !!open);
 });
 
 function tileFrame(tile) {

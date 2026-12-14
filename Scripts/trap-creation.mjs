@@ -265,6 +265,7 @@ export async function createTrapDocuments(scene, bounds, type, level = null, set
     [region] = await scene.createEmbeddedDocuments("Region", [{
       name,
       ...(type === "spell" ? {visibility:CONST.REGION_VISIBILITY.GAMEMASTER} : {}),
+      flags:{[ID]:{ownerTile:tile.uuid}},
       shapes: [tile.shape.toObject()],
       levels: level ? [level.id] : [],
       behaviors: [{
@@ -278,6 +279,7 @@ export async function createTrapDocuments(scene, bounds, type, level = null, set
       const {x, y} = tile.shape.center;
       [cloudRegion] = await scene.createEmbeddedDocuments("Region", [{
         name: "Poison Gas Cloud",
+        flags:{[ID]:{ownerTile:tile.uuid}},
         restriction: {...MOVEMENT_WALL_RESTRICTION},
         shapes: [{type:"circle", x, y, radius:cloudRadius, gridBased:false}],
         levels: level ? [level.id] : [],
