@@ -34,6 +34,8 @@ export function trapEntries(scene, level) {
       if (behavior.type === `${ID}.poisonGas`) add(tile, "Poison Gas");
       if (behavior.type === `${ID}.spellTrap`) add(tile, "Spell Glyph");
       if (behavior.type === `${ID}.slidingWall`) add(tile, "Sliding Wall");
+      if (behavior.type === `${ID}.wallPress`) add(tile, "Wall Press");
+      if (behavior.type === `${ID}.fallingCeiling`) add(tile, "Falling Ceiling");
       if (behavior.type === `${ID}.swingingBlade`) add(tile, "Swinging Blade");
       if (behavior.type === `${ID}.summoningTrap`) add(tile, "Summoning Trap");
     }

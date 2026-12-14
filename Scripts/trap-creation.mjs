@@ -162,6 +162,8 @@ const trapTypes = {
   poisonGas: { name: "Poison Gas", behavior: `${ID}.poisonGas`, description: "Draw the area that triggers the trap. The gas spreads from its center to the specified radius." },
   spell: {name:"Spell Glyph", behavior:`${ID}.spellTrap`, description:"Choose a spell, then draw the glyph’s trigger area."},
   slidingWall: {name:"Sliding Wall", behavior:SLIDING_WALL, description:"Draw the trigger area, then drag across the passage to place the barrier."},
+  wallPress: {name:"Wall Press", behavior:`${ID}.wallPress`, description:"Draw the press area. Opposite walls close across its shorter dimension. Save against 2d6 bludgeoning damage."},
+  fallingCeiling: {name:"Falling Ceiling", behavior:`${ID}.fallingCeiling`, description:"Draw the ceiling footprint. Creatures inside save against 2d6 bludgeoning damage."},
   swingingBlade: {name:"Swinging Blade", behavior:`${ID}.swingingBlade`, description:"Draw the blade’s sweep. Creatures inside save against 2d6 slashing damage."},
   summoningTrap: {name:"Summoning Trap", behavior:SUMMONING_TRAP, description:"Choose a creature, then draw the trigger and the spawn area."}
 };
@@ -170,7 +172,7 @@ export async function createTrapDocuments(scene, bounds, type, level = null, set
   if (!game.user.isGM) throw new Error("Only the GM can create traps.");
   if (!Object.hasOwn(trapTypes, type)) throw new Error("Choose a trap type.");
   const {name, behavior} = trapTypes[type];
-  const activationMethod = settings.activationMethod ?? ([FLOOR_PIT,SLIDING_WALL,`${ID}.swingingBlade`].includes(behavior) ? "pressurePlate" : "motionSensor");
+  const activationMethod = settings.activationMethod ?? ([FLOOR_PIT,SLIDING_WALL,`${ID}.swingingBlade`,`${ID}.wallPress`,`${ID}.fallingCeiling`].includes(behavior) ? "pressurePlate" : "motionSensor");
   if (!Object.hasOwn(ACTIVATION_METHODS, activationMethod) && !(type === "spell" && activationMethod === "manual")) throw new Error("Choose an activation method.");
   const save = creationSettings({saveAbility: type === "poisonGas" ? "con" : "dex", ...settings});
   const barrier = type === "slidingWall" ? parseBarrier(settings.barrier) : null;
@@ -217,7 +219,7 @@ export async function createTrapDocuments(scene, bounds, type, level = null, set
           ...(settings.effectShape ? {effectGeometry:{shapes:[settings.effectShape],levels:level ? [level.id] : []}} : {})}};
     } else if (type === "summoningTrap") system = {tileId:tile.uuid,activationMethod,summon};
     else if (type === "slidingWall") system = {tileId:tile.uuid,barrier:barrier.join(","),activationMethod};
-    else if (type === "swingingBlade") system = {tileId:tile.uuid,activationMethod,...save};
+    else if (["swingingBlade","wallPress","fallingCeiling"].includes(type)) system = {tileId:tile.uuid,activationMethod,...save};
     else if (type === "dart") system = {tileId:tile.uuid, wallId:"", activationMethod, ...save};
     else if (behavior === FLOOR_PIT) system = {tileId:tile.uuid, spikes:type === "spikedPit", activationMethod, ...save};
     else system = {tileId:tile.uuid, areaRole:"trigger", activationMethod, ...save};
@@ -318,7 +320,7 @@ export function bindTrapConfiguration(element) {
   };
   type.addEventListener("change", () => {
     ability.value = type.value === "poisonGas" ? "con" : "dex";
-    method.value = Object.hasOwn(trapTypes, type.value) && [FLOOR_PIT,SLIDING_WALL,`${ID}.swingingBlade`].includes(trapTypes[type.value].behavior) ? "pressurePlate" : "motionSensor";
+    method.value = Object.hasOwn(trapTypes, type.value) && [FLOOR_PIT,SLIDING_WALL,`${ID}.swingingBlade`,`${ID}.wallPress`,`${ID}.fallingCeiling`].includes(trapTypes[type.value].behavior) ? "pressurePlate" : "motionSensor";
     update();
   });
   request.addEventListener("change",update);

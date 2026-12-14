@@ -29,7 +29,7 @@ export async function proposeTrap({tile, tokens = [], type, settings = {}, movem
   if (type === "spell" && !spellArea && tokens.length !== 1) {
     return ui.notifications.warn("A creature-targeted spell glyph needs exactly one target token.");
   }
-  const sharedTrap = spellArea || ["slidingWall","swingingBlade","summoningTrap"].includes(type);
+  const sharedTrap = spellArea || ["slidingWall","swingingBlade","wallPress","fallingCeiling","summoningTrap"].includes(type);
   const candidates = manual && sharedTrap && !tokens.length ? [null] : new Set(tokens);
   for (const token of candidates) {
     if (token && token.parent !== tile.parent) continue;
@@ -45,7 +45,7 @@ export async function proposeTrap({tile, tokens = [], type, settings = {}, movem
         return isGMMessage(m) && p?.key === key && p.state === "pending" && (p.generation ?? 0) === (tile.getFlag(ID,"disarmGeneration") ?? 0);
       });
       if (existing) continue;
-      const name = type === "summoningTrap" ? "Summoning Trap" : type === "swingingBlade" ? "Swinging Blade" : type === "slidingWall" ? "Sliding Wall" : type === "spell" ? settings.spellName : type === "poisonGas" ? "Poison Gas" : type === "dart" ? "Dart Wall" : settings.spikes ? "Spiked Pit" : "Pit Trap";
+      const name = type === "wallPress" ? "Wall Press" : type === "fallingCeiling" ? "Falling Ceiling" : type === "summoningTrap" ? "Summoning Trap" : type === "swingingBlade" ? "Swinging Blade" : type === "slidingWall" ? "Sliding Wall" : type === "spell" ? settings.spellName : type === "poisonGas" ? "Poison Gas" : type === "dart" ? "Dart Wall" : settings.spikes ? "Spiked Pit" : "Pit Trap";
       const proposal = {key, tile:tile.uuid, token:token?.uuid ?? null, type, settings, name, generation:tile.getFlag(ID,"disarmGeneration") ?? 0, state:"pending"};
       const message = await CONFIG.ChatMessage.documentClass.create({
         content: card(proposal, token?.name ?? "Manual activation"),
@@ -59,6 +59,8 @@ export async function proposeTrap({tile, tokens = [], type, settings = {}, movem
 function card(p, name) {
   const description = p.type === "poisonGas"
     ? "Triggering releases gas into the entire region. Every token inside can be affected."
+    : p.type === "wallPress" ? "Both walls close on all creatures inside the region."
+    : p.type === "fallingCeiling" ? "The ceiling drops on all creatures inside the region."
     : p.type === "swingingBlade" ? "Triggering sweeps the blade across the region and affects creatures inside."
     : p.type === "summoningTrap" ? "Triggering summons creatures into the configured spawn area."
     : p.type === "spell" && p.settings.area ? "Triggering affects tokens inside the spell’s effect area."
@@ -86,7 +88,7 @@ export async function resolveTrap(message, decision) {
   try {
     const tile = await fromUuid(p.tile);
     const token = p.token ? await fromUuid(p.token) : null;
-    const sourceRequired = !["slidingWall","swingingBlade","summoningTrap"].includes(p.type) && !(p.type === "spell" && p.settings.area);
+    const sourceRequired = !["slidingWall","swingingBlade","wallPress","fallingCeiling","summoningTrap"].includes(p.type) && !(p.type === "spell" && p.settings.area);
     const sourceName = token?.name ?? "Manual activation";
     const resultCard = status => `<p><strong>${escape(p.name)}</strong> — ${escape(sourceName)}: ${escape(status)}.</p>`;
     let status = decision === "ignore" ? "Ignored" : "Triggered";
@@ -154,7 +156,7 @@ function configurations(tile) {
     if (b.type === SLIDING_WALL) configs.push({behavior:b,type:"slidingWall",settings:{
       behaviorUuid:b.uuid,barrier:b.system.barrier,levels:Array.from(region.levels ?? [])
     }});
-    if (b.type === `${ID}.swingingBlade`) configs.push({behavior:b,type:"swingingBlade",settings:{
+    for (const type of ["swingingBlade","wallPress","fallingCeiling"]) if (b.type === `${ID}.${type}`) configs.push({behavior:b,type,settings:{
       behaviorUuid:b.uuid,requestSave:b.system.requestSave,saveDC:b.system.saveDC,saveAbility:b.system.saveAbility
     }});
     if (b.type === SUMMONING_TRAP) configs.push({behavior:b,type:"summoningTrap",settings:{behaviorUuid:b.uuid}});
@@ -290,8 +292,8 @@ async function manageTrap(tile) {
           ? "<p>Creature-targeted spells require one target token.</p>" : "";
       const wallNote = configs.some(config => config.type === "slidingWall")
         ? `<p>The passage is ${slidingWallIsClosed(tile) ? "closed. Reset Trap to reopen it." : "open. You can close it without selecting an actor."}</p>` : "";
-      const bladeNote = configs.some(config => config.type === "swingingBlade")
-        ? "<p>The blade affects tokens inside the sweep. You can trigger it without selecting an actor.</p>" : "";
+      const bladeNote = configs.some(config => ["swingingBlade","wallPress","fallingCeiling"].includes(config.type))
+        ? "<p>The trap affects tokens inside the region. You can trigger it without selecting an actor.</p>" : "";
       const summonNote = configs.some(config => config.type === "summoningTrap")
         ? "<p>You can summon without selecting an actor. Reset Trap cancels a queued summon or rearms a spent trap.</p>" : "";
       const buttons = [];
@@ -336,7 +338,7 @@ async function manageTrap(tile) {
         const tokens = [...tile.parent.tokens].filter(token => token.actor && choice.actorIds.has(token.actorId));
         const current = configurations(tile);
         const available = tokens.length ? current : current.filter(config =>
-          ["slidingWall","swingingBlade","summoningTrap"].includes(config.type) || (config.type === "spell" && config.settings.area));
+          ["slidingWall","swingingBlade","wallPress","fallingCeiling","summoningTrap"].includes(config.type) || (config.type === "spell" && config.settings.area));
         if (!available.length) return ui.notifications.warn(choice.actorIds.size ? "The selected actors have no tokens on this scene." : "Choose at least one affected actor.");
         for (const config of available) {
           if (config.type === "spell" && !config.settings.spellName) {

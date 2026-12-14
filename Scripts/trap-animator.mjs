@@ -12,7 +12,11 @@ const ID = "trap-animator";
 const DART_TEXTURE = `modules/${ID}/art/dart.svg`;
 const DEFAULT_SAVE_DC = 15;
 const DART_WIDTH_PIXELS = 96;
-const BLADE_DAMAGE = "2d6";
+const areaTraps = {
+  swingingBlade: {name:"Swinging Blade", icon:"fa-axe", damage:"slashing"},
+  wallPress: {name:"Wall Press", icon:"fa-compress", damage:"bludgeoning"},
+  fallingCeiling: {name:"Falling Ceiling", icon:"fa-arrow-down", damage:"bludgeoning"}
+};
 const GAS_DURATION_ROUNDS = 3;
 
 Hooks.once("init", () => {
@@ -182,28 +186,33 @@ Hooks.once("init", () => {
     };
   }
 
-  const swingingBlade = `${ID}.swingingBlade`;
-  async function proposeBlade({data:{token,movement}}) {
-    if (!game.users.activeGM?.isSelf) return;
-    const tile = sceneDocumentById(this.scene.tiles,this.tileId);
-    if (tile) await proposeTrap({tile,tokens:[token],movement,type:"swingingBlade",settings:{
-      behaviorUuid:this.parent.uuid,activationMethod:this.activationMethod
-    }});
-  }
-  class SwingingBlade extends RegionBehaviorType {
-    static defineSchema() {
-      return {
-        tileId:tileField(),
-        activationMethod:activationField("pressurePlate"),
-        requestSave:new BooleanField({initial:true,label:"Request saving throw (D&D 5e)"}),
-        saveAbility:new StringField({initial:"dex",choices:SAVE_ABILITIES,label:"Saving throw ability"}),
-        saveDC:new NumberField({initial:DEFAULT_SAVE_DC,min:1,integer:true,label:"Save DC"})
+  for (const [type,info] of Object.entries(areaTraps)) {
+    async function proposeArea({data:{token,movement}}) {
+      if (!game.users.activeGM?.isSelf) return;
+      const tile = sceneDocumentById(this.scene.tiles,this.tileId);
+      if (tile) await proposeTrap({tile,tokens:[token],movement,type,settings:{
+        behaviorUuid:this.parent.uuid,activationMethod:this.activationMethod
+      }});
+    }
+    class AreaTrap extends RegionBehaviorType {
+      static defineSchema() {
+        return {
+          tileId:tileField(),
+          activationMethod:activationField("pressurePlate"),
+          requestSave:new BooleanField({initial:true,label:"Request saving throw (D&D 5e)"}),
+          saveAbility:new StringField({initial:"dex",choices:SAVE_ABILITIES,label:"Saving throw ability"}),
+          saveDC:new NumberField({initial:DEFAULT_SAVE_DC,min:1,integer:true,label:"Save DC"})
+        };
+      }
+      static events = {
+        [TOKEN_MOVE_IN]:proposeArea,
+        [TOKEN_MOVE_WITHIN]:onLanding(type,proposeArea)
       };
     }
-    static events = {
-      [TOKEN_MOVE_IN]:proposeBlade,
-      [TOKEN_MOVE_WITHIN]:onLanding("swingingBlade",proposeBlade)
-    };
+    const key = ID + "." + type;
+    CONFIG.RegionBehavior.dataModels[key] = AreaTrap;
+    CONFIG.RegionBehavior.typeLabels[key] = info.name;
+    CONFIG.RegionBehavior.typeIcons[key] = "fa-solid " + info.icon;
   }
 
   async function proposeSummon({data:{token,movement}}) {
@@ -236,9 +245,6 @@ Hooks.once("init", () => {
   CONFIG.RegionBehavior.dataModels[SLIDING_WALL] = SlidingWall;
   CONFIG.RegionBehavior.typeLabels[SLIDING_WALL] = "Sliding Wall";
   CONFIG.RegionBehavior.typeIcons[SLIDING_WALL] = "fa-solid fa-bars-staggered";
-  CONFIG.RegionBehavior.dataModels[swingingBlade] = SwingingBlade;
-  CONFIG.RegionBehavior.typeLabels[swingingBlade] = "Swinging Blade";
-  CONFIG.RegionBehavior.typeIcons[swingingBlade] = "fa-solid fa-axe";
   CONFIG.RegionBehavior.dataModels[SUMMONING_TRAP] = SummoningTrap;
   CONFIG.RegionBehavior.typeLabels[SUMMONING_TRAP] = "Summoning Trap";
   CONFIG.RegionBehavior.typeIcons[SUMMONING_TRAP] = "fa-solid fa-hat-wizard";
@@ -477,6 +483,11 @@ async function playOnViewedScene(effect) {
     catch (error) { console.error("Trap Animator | JB2A animation failed", error); }
     return;
   }
+  if (effect.type === "wallPress" || effect.type === "fallingCeiling") {
+    try { await playCrush(effect); }
+    catch (error) { console.error("Trap Animator | Crush animation failed",error); }
+    return;
+  }
   if (effect.type === "swingingBlade") {
     try { await playSwingingBlade(effect); }
     catch (error) { console.error("Trap Animator | Blade animation failed",error); }
@@ -501,6 +512,60 @@ async function playOnViewedScene(effect) {
   playVolley(origin, target, canvas.dimensions.size, spread).catch((error) => {
     console.error("Trap Animator | Dart volley failed", error);
   });
+}
+
+async function playCrush({tileId,levels,type}) {
+  if (levels.length && !levels.includes(canvas.level?.id)) return;
+  const tile = canvas.scene.tiles.get(tileId);
+  if (!tile) return;
+  const root = new PIXI.Container();
+  const {x,y} = tile.shape.center;
+  root.position.set(x,y);
+  root.eventMode = "none";
+  const vertical = Math.abs(tile.width) > Math.abs(tile.height);
+  root.rotation = tile.rotation * Math.PI / 180 + (vertical ? Math.PI/2 : 0);
+  const w = Math.abs(vertical ? tile.height : tile.width);
+  const h = Math.abs(vertical ? tile.width : tile.height);
+  if (!w || !h) return;
+  function slab(width) {
+    const g = new PIXI.Graphics();
+    const edge = Math.min(width,h)*0.06;
+    g.lineStyle(2,0x242329).beginFill(0x57565b).drawRect(-width/2,-h/2,width,h).endFill();
+    const rows = Math.min(24,Math.ceil(h/60));
+    const cols = Math.min(12,Math.ceil(width/90));
+    const dx = (width-2*edge)/cols, dy = (h-2*edge)/rows;
+    for (let i=0;i<cols;i++) for (let j=0;j<rows;j++) {
+      const left = -width/2+edge+i*dx, top = -h/2+edge+j*dy;
+      g.lineStyle(2,0x38363a).beginFill((i+j)%2 ? 0x898680 : 0x99948c)
+        .drawRect(left,top,dx,dy).endFill();
+      g.lineStyle(1,0xd9d3c6).moveTo(left,top+dy).lineTo(left,top).lineTo(left+dx,top);
+    }
+    root.addChild(g);
+    return g;
+  }
+  const animation = foundry.canvas.animation.CanvasAnimation;
+  try {
+    canvas.primary.addChild(root);
+    if (type === "wallPress") {
+      const mask = new PIXI.Graphics().beginFill(0xffffff).drawRect(-w/2,-h/2,w,h).endFill();
+      root.addChild(mask);
+      const walls = [-1,1].map(side => {
+        const parent = slab(w/2);
+        parent.mask = mask;
+        parent.x = side*w*0.70;
+        return {parent,attribute:"x",to:side*w/4};
+      });
+      await animation.animate(walls,{duration:950,easing:animation.easeInOutCosine});
+    } else {
+      const stone = slab(w);
+      stone.scale.set(1.35);
+      stone.alpha = 0.12;
+      await animation.animate([{parent:stone,attribute:"alpha",to:1},
+        ...["x","y"].map(attribute => ({parent:stone.scale,attribute,to:1}))],
+        {duration:650,easing:t=>t*t});
+    }
+    if (!root.destroyed) await animation.animate([{parent:root,attribute:"alpha",to:0}],{duration:450});
+  } finally { if (!root.destroyed) root.destroy({children:true}); }
 }
 
 async function playSwingingBlade({tileId,levels}) {
@@ -708,15 +773,15 @@ registerTrap("dart", triggerDartWall);
 registerTrap("spell", postSpellTrap);
 registerTrap("slidingWall", closeSlidingWall);
 registerTrap("summoningTrap", triggerSummoningTrap);
-registerTrap("swingingBlade", async ({tile,behavior,action}) => {
+for (const [type,info] of Object.entries(areaTraps)) registerTrap(type, async ({tile,behavior,action}) => {
   const region = behavior.region;
   const levels = Array.from(region.levels ?? []);
   const targets = [...region.tokens].filter(token => token.actor);
-  await publishTrapAnimation(tile,{type:"swingingBlade",levels});
+  await publishTrapAnimation(tile,{type,levels});
   const settings = action.data;
   if (game.system.id === "dnd5e" && (settings.requestSave ?? true)) {
-    for (const token of targets) await requestSavingThrow(token,getSaveDC(settings.saveDC),"Swinging Blade",settings.saveAbility,
-      {formula:BLADE_DAMAGE,type:"slashing"});
+    for (const token of targets) await requestSavingThrow(token,getSaveDC(settings.saveDC),info.name,settings.saveAbility,
+      {formula:"2d6",type:info.damage});
   }
 });
 registerTrap("pit", async ({tile,tokens,action}) => {
