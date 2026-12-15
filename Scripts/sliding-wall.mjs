@@ -1,3 +1,5 @@
+import { cancelSave } from "./trap-chat.mjs";
+
 const ID = "trap-animator";
 const FLAG = "slidingWallTile";
 const panels = new Map();
@@ -41,16 +43,79 @@ function occupiesBarrier(token, [x0,y0,x1,y1]) {
   return enter < leave;
 }
 
-export async function closeSlidingWall({tile,action}) {
+// Project the token footprint onto the barrier and its perpendicular.
+// Strict overlap excludes tokens beyond the ends or a full square away.
+export function wallTargets(scene,c,levels) {
+  const [x,y,x1,y1] = c;
+  const length = Math.hypot(x1-x,y1-y);
+  const u = (x1-x)/length, v = (y1-y)/length;
+  const reach = scene.grid.size;
+  const result = [];
+  for (const token of scene.tokens) {
+    const level = token.level?.id ?? token.level ?? token._source?.level;
+    if (levels.length && level && !levels.includes(level)) continue;
+    if (occupiesBarrier(token,c)) {
+      result.push({token,inPath:true});
+      continue;
+    }
+    const p = token.getCenterPoint(), size = token.getSize();
+    const along = (p.x-x)*u+(p.y-y)*v;
+    const across = Math.abs((p.y-y)*u-(p.x-x)*v);
+    const halfLength = (Math.abs(u)*size.width+Math.abs(v)*size.height)/2;
+    const halfDepth = (Math.abs(v)*size.width+Math.abs(u)*size.height)/2;
+    if (along+halfLength<=0 || along-halfLength>=length || across>=halfDepth+reach) continue;
+    if (Math.abs(p.x-(x+x1)/2) >= (Math.abs(x1-x)+size.width)/2+reach*Math.abs(v)
+      || Math.abs(p.y-(y+y1)/2) >= (Math.abs(y1-y)+size.height)/2+reach*Math.abs(u)) continue;
+    result.push({token,inPath:false});
+  }
+  return result;
+}
+
+function names(tokens) {
+  return tokens.map(t=>String(t.name).replaceAll("&","&amp;").replaceAll("<","&lt;").replaceAll(">","&gt;")).join(", ");
+}
+
+export async function closeSlidingWall({tile,action,noActor},requestSave) {
   if (!game.users.activeGM?.isSelf || slidingWallIsClosed(tile)) return "Already closed";
   const c = parseBarrier(action.data.barrier);
   if (!c) return "Blocked: barrier coordinates are invalid";
   const levels = action.data.levels ?? [];
   const scene = tile.parent;
-  if ([...scene.tokens].some(token => {
-    const level = token.level?.id ?? token.level;
-    return (!levels.length || !level || levels.includes(level)) && occupiesBarrier(token,c);
-  })) return "Blocked: a token occupies the wall’s path";
+  const eligible = wallTargets(scene,c,levels);
+  const targets = !noActor && action.data.requestSave!==false && game.system.id==="dnd5e"
+    ? eligible.filter(r=>r.token.actor).map(r=>r.token) : [];
+  const requests = [];
+  for (const token of targets) {
+    const request = await requestSave(token,action.data,tile);
+    if (request) requests.push(request);
+  }
+
+  // Save requests can be asynchronous chat cards. Keep the map usable while
+  // the GM resolves movement, then check live positions before creating a wall.
+  while (true) {
+    const blockers = wallTargets(scene,c,levels).filter(r=>r.inPath).map(r=>r.token);
+    if (!targets.length && !blockers.length) break;
+    const proceed = await foundry.applications.api.DialogV2.wait({
+      window:{title:"Sliding Wall · Resolve movement"},modal:false,rejectClose:false,
+      content:(targets.length ? "<p><strong>Saving throws</strong> · "+names(targets)+"</p><p>Resolve the saves in chat. Move successful divers to their chosen side. Anyone in the wall’s path must be moved clear.</p>" : "")
+        +(blockers.length ? "<p><strong>In the path</strong> · "+names(blockers)+"</p>" : ""),
+      buttons:[
+        {action:"closeWall",label:"Close wall",callback:()=>true},
+        {action:"cancel",label:"Keep open",callback:()=>false}
+      ]
+    });
+    if (!proceed) {
+      for (const m of requests) if (game.messages.has(m.id)) await cancelSave(m);
+      return "Kept open by GM · Reset Trap to rearm";
+    }
+    if (!game.users.activeGM?.isSelf || scene.tiles.get(tile.id)!==tile || slidingWallIsClosed(tile)) return "Cancelled";
+    if (requests.some(m=>game.messages.has(m.id) && m.getFlag(ID,"saveToken"))) {
+      ui.notifications.warn("Resolve the remaining saves in chat before closing the wall.");
+      continue;
+    }
+    if (!wallTargets(scene,c,levels).some(r=>r.inPath)) break;
+    ui.notifications.warn("Move the remaining tokens out of the wall’s path, then try again.");
+  }
 
   const pending = scene.createEmbeddedDocuments("Wall",[{
     c,levels,move:CONST.WALL_MOVEMENT_TYPES.NORMAL,

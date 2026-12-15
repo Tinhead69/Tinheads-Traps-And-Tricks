@@ -9,8 +9,9 @@ globalThis.game={messages,users,user:gm};
 globalThis.ui={notifications:{warn:()=>{},error:assert.fail}};
 globalThis.CONFIG={ChatMessage:{documentClass:{
   getSpeaker:({token})=>({actor:token.actor.id,token:token.id,scene:token.parent.id}),
-  create:async data=>{
+  create:async (data,options)=>{
     const message={...data,id:String(messages.length+1),author:gm,
+      applyMode(mode){assert.equal(mode,"public");this.whisper=[];this.blind=false;},
       getFlag(ns,k){return this.flags[ns]?.[k]},
       async update(patch){
         for (const [path,value] of Object.entries(patch)) {
@@ -18,6 +19,12 @@ globalThis.CONFIG={ChatMessage:{documentClass:{
           parts.reduce((o,k)=>o[k],this)[key]=value;
         }
       }};
+    if (data.flags[id].notice || data.flags[id].trapDamage) {
+      assert.equal(options.mode,"public");
+      message.whisper=[gm.id];
+      message.blind=true;
+    }
+    hooks.preCreateChatMessage(message);
     messages.push(message);
     return message;
   }
@@ -34,6 +41,7 @@ await announceTrap(tile,token);
 const notice=messages[0];
 assert.match(notice.content,/Aelfis has triggered a trap/);
 assert.deepEqual(notice.whisper,[]);
+assert.equal(notice.blind,false);
 await sendSave(token,tile,"Pit","dex",15,parts);
 const request=messages[1];
 assert.deepEqual(request.whisper,["gm","player"]);
@@ -53,6 +61,7 @@ assert.equal(messages.length,3);
 const damage=messages[2];
 assert.match(damage.content,/6 bludgeoning/);
 assert.deepEqual(damage.whisper,[]);
+assert.equal(damage.blind,false);
 game.user=player;
 await applyTrapDamage(damage);
 assert.equal(applied.length,0);
@@ -75,6 +84,18 @@ assert.match(last.content,/Roll Dexterity Save/);
 await cancelSave(last);
 assert.match(notice.content,/Cancelled/);
 assert.equal(last.getFlag(id,"saveToken"),null);
+await announceTrap(tile,null);
+const manual=messages.at(-1);
+assert.match(manual.content,/A trap has been triggered/);
+assert.deepEqual(manual.whisper,[]);
+assert.equal(manual.blind,false);
+await sendSave(token,tile,"Sliding Wall","dex",15,[],async()=>({saves:new Set([token])}));
+assert.match(manual.content,/Success/);
+assert.deepEqual(manual.whisper,[]);
+assert.deepEqual(messages.at(-1).whisper,["gm","player"]);
+const proposal={flags:{[id]:{proposal:{}}},whisper:["gm"],applyMode:assert.fail};
+hooks.preCreateChatMessage(proposal);
+assert.deepEqual(proposal.whisper,["gm"]);
 assert.equal(hooks["dnd5e.preApplyDamage"](null,0,{}, {originatingMessage:{getFlag:()=>true}}),undefined);
 game.user=player;
 assert.equal(hooks["dnd5e.preApplyDamage"](null,0,{}, {originatingMessage:{getFlag:()=>true}}),false);

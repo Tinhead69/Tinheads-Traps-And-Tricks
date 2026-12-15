@@ -162,7 +162,7 @@ export async function resolveTrap(message, decision) {
           if (!game.users.activeGM?.isSelf) return;
           claimed = tile.uuid;
           changing.add(claimed);
-          if (!p.noActor) await announceTrap(tile,token);
+          await announceTrap(tile,p.noActor ? null : token);
           if (p.type === "pit" && settings.pitCover) {
             const proceed = await handlers.get("prepareCover")({tile,tokens:token ? [token] : [],settings});
             if (!proceed) {
@@ -251,7 +251,8 @@ function configurations(tile) {
       area:!!(b.system.payload?.effectGeometry || b.system.payload?.effectRegionId)
     }});
     if (b.type === SLIDING_WALL) configs.push({behavior:b,type:"slidingWall",settings:{
-      behaviorUuid:b.uuid,barrier:b.system.barrier,levels:Array.from(region.levels ?? [])
+      behaviorUuid:b.uuid,barrier:b.system.barrier,levels:Array.from(region.levels ?? []),
+      requestSave:b.system.requestSave ?? true,saveAbility:b.system.saveAbility ?? "dex",saveDC:b.system.saveDC ?? 15
     }});
     for (const type of ["swingingBlade","wallPress","fallingCeiling"]) if (b.type === `${ID}.${type}`) configs.push({behavior:b,type,settings:{
       behaviorUuid:b.uuid,requestSave:b.system.requestSave,saveDC:b.system.saveDC,saveAbility:b.system.saveAbility
@@ -375,7 +376,7 @@ async function manageTrap(tile) {
       const disarmed = !!tile.getFlag(ID,"disarmed");
       const triggered = !!tile.getFlag(ID,"triggered");
       const configs = configurations(tile);
-      const area = configs.some(c => ["poisonGas","swingingBlade","wallPress","fallingCeiling"].includes(c.type)
+      const area = configs.some(c => ["slidingWall","poisonGas","swingingBlade","wallPress","fallingCeiling"].includes(c.type)
         || (c.type === "spell" && c.settings.area));
       const selectable = configs.some(c => ["pit","dart"].includes(c.type) || (c.type === "spell" && !c.settings.area));
       const actors = [...tile.parent.tokens].filter(t => t.actor).sort((a,b) => a.name.localeCompare(b.name));
@@ -385,7 +386,7 @@ async function manageTrap(tile) {
         return `<option value="${escape(t.id)}">${escape(label)}</option>`;
       }).join("");
       const wallNote = configs.some(config => config.type === "slidingWall")
-        ? `<p>The passage is ${slidingWallIsClosed(tile) ? "closed. Reset Trap to reopen it." : "open. You can close it without selecting an actor."}</p>` : "";
+        ? `<p>The passage is ${slidingWallIsClosed(tile) ? "closed. Reset Trap to reopen it." : "open. Choose All in area for wall saves or No actor to skip saves."}</p>` : "";
       const summonNote = configs.some(config => config.type === "summoningTrap")
         ? "<p>You can summon without selecting an actor. Reset Trap cancels a queued summon or rearms a spent trap.</p>" : "";
       const buttons = [];
@@ -399,7 +400,7 @@ async function manageTrap(tile) {
       const actorPicker = `<div class="form-group"><label for="trap-target">Affected actor</label>
         <select id="trap-target" name="affected">
           <option value="none">No actor</option>
-          ${area ? '<option value="area">All in area</option>' : ""}
+          ${area ? '<option value="area" '+(configs.some(c=>c.type==="slidingWall") ? "selected" : "")+'>All in area</option>' : ""}
           ${selectable ? actorOptions : ""}
         </select></div>`;
       const trapContent = triggered ? `<p><strong>Triggered.</strong> Use Reset Trap to rearm.</p>${wallNote}`
@@ -420,7 +421,7 @@ async function manageTrap(tile) {
         if (!["none","area"].includes(targetMode) && !token?.actor) return ui.notifications.warn("The selected token is no longer available.");
         const tokens = token ? [token] : [];
         for (const config of configurations(tile)) {
-          const isArea = ["poisonGas","swingingBlade","wallPress","fallingCeiling"].includes(config.type)
+          const isArea = ["slidingWall","poisonGas","swingingBlade","wallPress","fallingCeiling"].includes(config.type)
             || (config.type === "spell" && !!config.settings.area);
           if (targetMode !== "none" && isArea !== (targetMode === "area")) continue;
           if (config.type === "spell" && !config.settings.spellName) {

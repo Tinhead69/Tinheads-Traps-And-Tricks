@@ -184,6 +184,9 @@ Hooks.once("init", () => {
       return {
         tileId:tileField(),
         barrier:new StringField({initial:"",label:"Barrier endpoints",hint:"Enter x1,y1,x2,y2 in scene pixels. The wall slides from the first endpoint."}),
+        requestSave:new BooleanField({initial:true,label:"Request saves along the wall"}),
+        saveAbility:new StringField({initial:"dex",choices:SAVE_ABILITIES,label:"Saving throw ability"}),
+        saveDC:new NumberField({initial:DEFAULT_SAVE_DC,min:1,integer:true,label:"Save DC"}),
         activationMethod:activationField("pressurePlate")
       };
     }
@@ -795,7 +798,8 @@ registerTrap("poisonGas", async ({tile, action, noActor}) => {
 
 registerTrap("dart", triggerDartWall);
 registerTrap("spell", postSpellTrap);
-registerTrap("slidingWall", closeSlidingWall);
+registerTrap("slidingWall", context=>closeSlidingWall(context,(token,settings,tile)=>
+  requestSavingThrow(token,getSaveDC(settings.saveDC),"Sliding Wall",settings.saveAbility ?? "dex",null,tile)));
 registerTrap("summoningTrap", triggerSummoningTrap);
 for (const [type,info] of Object.entries(areaTraps)) registerTrap(type, async ({tile,behavior,action,noActor}) => {
   const region = behavior.region;

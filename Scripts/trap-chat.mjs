@@ -8,11 +8,24 @@ const chat = () => CONFIG.ChatMessage.documentClass;
 const escape = value => String(value).replaceAll("&","&amp;").replaceAll("<","&lt;").replaceAll(">","&gt;");
 const report = error => { console.error("Trap Animator | Chat",error); ui.notifications.error(error.message); };
 
+// Public chat is independent of the GM's current roll mode. Keep the GM's
+// original proposal, including its controls and trigger details, separate.
+async function publicCard(content,flags) {
+  const message = await chat().create({
+    content,whisper:[],blind:false,speaker:{alias:"Trap Animator"},flags:{[ID]:flags}
+  },{mode:"public"});
+  if (!message) {
+    ui.notifications.warn("Foundry did not create the public trap card.");
+    return;
+  }
+  if (message.whisper?.length || message.blind) await message.update({whisper:[],blind:false});
+  return message;
+}
+
 export async function announceTrap(tile,token) {
-  if (!gm() || !token?.actor) return;
-  const title = token.name+" has triggered a trap";
-  const msg = await chat().create({content:trapCard(title,""),whisper:[],
-    flags:{[ID]:{notice:{title,results:[]}}}});
+  if (!gm()) return;
+  const title = token?.name ? token.name+" has triggered a trap" : "A trap has been triggered";
+  const msg = await publicCard(trapCard(title,""),{notice:{title,results:[]}});
   if (msg) active.set(tile.uuid,msg.id);
 }
 
@@ -45,7 +58,7 @@ async function showResult(data,id,result) {
     rows.push({id,name:data.name,ability:data.ability,result});
     const body = rows.map(r=>"<p>"+escape(r.name)+" · "+SAVE_ABILITIES[r.ability]+" save<br><strong>"+
       escape(r.result)+"</strong></p>").join("");
-    await message.update({content:trapCard(card.title,body),[`flags.${ID}.notice.results`]:rows});
+    await message.update({content:trapCard(card.title,body),whisper:[],blind:false,[`flags.${ID}.notice.results`]:rows});
   });
   queues.set(key,next);
   try { await next; } finally { if (queues.get(key)===next) queues.delete(key); }
@@ -71,8 +84,7 @@ export async function sendSave(token,tile,title,ability,dc,damage,midi) {
   let notice = active.get(tile?.uuid);
   if (!notice) {
     const heading = token.name+" · Trap saving throw";
-    const extra = await chat().create({content:trapCard(heading,""),whisper:[],
-      flags:{[ID]:{notice:{title:heading,results:[]}}}});
+    const extra = await publicCard(trapCard(heading,""),{notice:{title:heading,results:[]}});
     notice = extra?.id;
   }
   const data = {name:token.name,title,ability,dc,damage,notice,epoch:tile?.getFlag(ID,"disarmGeneration") ?? 0};
@@ -84,14 +96,18 @@ export async function sendSave(token,tile,title,ability,dc,damage,midi) {
   });
   if (!request) return;
   await showResult(data,request.id,"Awaiting roll");
-  if (!midi) return;
+  if (!midi) return request;
   let success = null;
   try { success = midiOutcome(await midi(),token); }
   catch (error) { console.warn("Trap Animator | Midi-QOL save unavailable",error); }
   if (!request.getFlag(ID,"saveToken")) return;
-  if (success!==null) return resolveRequest(request,success);
+  if (success!==null) {
+    await resolveRequest(request,success);
+    return request;
+  }
   ui.notifications.warn("Midi-QOL did not confirm this save. Review the roll before retrying or recording the outcome.");
   await request.update({content:privateCard(data,"")});
+  return request;
 }
 
 async function liveToken(message) {
@@ -146,8 +162,7 @@ export async function postDamage(token,parts) {
   }
   const title = token.name+" · Trap damage";
   const body = values.map(p=>"<p><strong>"+p.value+" "+escape(p.type)+"</strong> ("+escape(p.formula)+")</p>").join("");
-  await chat().create({whisper:[],content:trapCard(title,body),
-    flags:{[ID]:{trapDamage:{token:token.uuid,actor:token.actor.uuid,values}}}});
+  await publicCard(trapCard(title,body),{trapDamage:{token:token.uuid,actor:token.actor.uuid,values}});
 }
 
 export async function applyTrapDamage(message) {
@@ -211,6 +226,11 @@ Hooks.on("renderChatMessageHTML",(message,html)=>{
 
 // Scope the native D&D tray restriction to falls through open pit covers.
 Hooks.on("preCreateChatMessage",message=>{
+  const flags = message.flags?.[ID];
+  if (flags?.notice || flags?.trapDamage) {
+    message.applyMode("public");
+    return;
+  }
   if (!message.flags?.dnd5e?.context?.fall || !message.system?.targets?.length) return;
   const affected = message.system.targets.every(target=>{
     const token = target.token && fromUuidSync(target.token);

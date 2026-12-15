@@ -8,9 +8,9 @@ Trap Animator adds **Floor Pit**, **Dart Wall**, and **Poison Gas** to Foundry�
 2. Extract the ZIP into your Foundry user data directory’s `Data/modules` folder. The manifest should end up at `Data/modules/trap-animator/module.json`.
 3. Restart Foundry if it was running. Launch your world and enable **Trap Animator** under **Game Settings → Manage Modules**.
 
-## Trap chat (0.5.3)
+## Trap chat (0.5.5)
 
-When the GM confirms a character-triggered trap, everyone sees the token's name and the announcement. The public card lists the save outcome for each affected token. Save requests go to that token's owners and all GMs. For saves without a roll result the active GM can record success or failure. Reset expires pending requests.
+When the GM confirms a character-triggered trap, everyone sees the token's name and the announcement. Manual activations without a named character announce **A trap has been triggered**. Trigger and damage cards use public visibility independently of the GM's roll mode. The original confirmation remains GM-only. The public card lists the save outcome for each affected token. Save requests go to that token's owners and all GMs. For saves without a roll result the active GM can record success or failure. Reset expires pending requests.
 
 For ordinary trap saves, Midi-QOL handles the roll when active and enabled. Its player save settings control the actual prompt. If it cannot report the result, check chat before using the fallback roll button. The module rolls configured damage separately and posts it publicly. Only the active GM can apply it to the original token. Spell glyphs retain the spell workflow. Lower-floor pits use the system's Falling damage card and GM controls.
 
@@ -161,11 +161,13 @@ A **★** in the spell picker identifies recognized automation and labels it **C
 
 An area spell can be manually triggered without selecting an actor. For a creature-targeted glyph, select one token or choose **No actor** to skip spell automation. Right-click the glyph and choose **Edit Trap** to replace or remove its spell, change the activation method, or reposition its effect. After reloading Foundry, request a fresh confirmation for any trap that was pending.
 
-## Sliding Wall
+## Sliding Wall (0.5.4)
 
-Choose **Create Trap → Sliding Wall**. Draw the trigger area, then drag across the passage from the side the wall should slide out of. A pressure plate is the default activation method. Confirm the GM card to close the wall, or use **Trigger Manually** without choosing an actor.
+Choose **Create Trap → Sliding Wall**. Draw the trigger area, then drag across the passage from the side the wall should slide out of. A pressure plate is the default activation method. Confirm the GM card, or choose **All in area** for a manual test. **No actor** skips saves.
 
-The stone panel slides into view and creates a solid Foundry wall on the chosen floor. If a token occupies the barrier’s path, the wall stays open and the confirmation card reports the obstruction. **Reset Trap** removes the barrier and rearms the trigger.
+The default is a DC 15 Dexterity save for each character in the wall's path or within one square on either side. Use **Edit Trap** to change the ability or DC. The pressure plate can be elsewhere. The person who steps on it only rolls if also near the wall.
+
+Resolve the saves in chat, then move the tokens as GM. Successful adjacent characters can dive through, while others stay on their side. Move anyone directly in the path clear before pressing **Close wall**. The GM can retry without repeating saves. **Keep open** cancels outstanding saves. **Reset Trap** removes the barrier and rearms the trigger, including after an earlier blocked activation.
 
 ## Swinging Blade
 

@@ -218,7 +218,7 @@ const trapTypes = {
   dart: { name: "Dart Wall", behavior: `${ID}.dartWall`, description: "Avoid the dart volley." },
   poisonGas: { name: "Poison Gas", behavior: `${ID}.poisonGas`, description: "Draw the area that triggers the trap. The gas spreads from its center to the specified radius." },
   spell: {name:"Spell Glyph", behavior:`${ID}.spellTrap`, description:"Choose a spell and click Continue. Draw the trigger area first. For a directional spell such as Lightning Bolt, aim the template on the map after drawing the glyph."},
-  slidingWall: {name:"Sliding Wall", behavior:SLIDING_WALL, description:"Draw the trigger area, then drag across the passage to place the barrier."},
+  slidingWall: {name:"Sliding Wall", behavior:SLIDING_WALL, description:"Draw the trigger, then the barrier. Saves target tokens in the wall’s path and one square either side."},
   wallPress: {name:"Wall Press", behavior:`${ID}.wallPress`, description:"Draw the press area. Opposite walls close across its shorter dimension. Save against 2d6 bludgeoning damage."},
   fallingCeiling: {name:"Falling Ceiling", behavior:`${ID}.fallingCeiling`, description:"Draw the ceiling footprint. Creatures inside save against 2d6 bludgeoning damage."},
   swingingBlade: {name:"Swinging Blade", behavior:`${ID}.swingingBlade`, description:"Draw the blade’s sweep. Creatures inside save against 2d6 slashing damage."},
@@ -278,7 +278,7 @@ export async function createTrapDocuments(scene, bounds, type, level = null, set
         payload:{journalId:spellEntry.id, area:settings.area,
           ...(settings.effectShape ? {effectGeometry:{shapes:[settings.effectShape],levels:level ? [level.id] : []}} : {})}};
     } else if (type === "summoningTrap") system = {tileId:tile.uuid,activationMethod,summon};
-    else if (type === "slidingWall") system = {tileId:tile.uuid,barrier:barrier.join(","),activationMethod};
+    else if (type === "slidingWall") system = {tileId:tile.uuid,barrier:barrier.join(","),activationMethod,...save};
     else if (["swingingBlade","wallPress","fallingCeiling"].includes(type)) system = {tileId:tile.uuid,activationMethod,...save};
     else if (type === "dart") system = {tileId:tile.uuid, wallId:"", activationMethod, ...save};
     else if (behavior === FLOOR_PIT) system = {tileId:tile.uuid, spikes:type === "spikedPit", ...pitSettings(settings), activationMethod, ...save};
@@ -407,7 +407,7 @@ export function bindTrapConfiguration(element) {
     const chosen = Object.hasOwn(trapTypes, type.value);
     const showSettings = chosen && type.value !== "spell";
     fieldset.hidden = !showSettings; fieldset.disabled = !showSettings; fieldset.style.display = showSettings ? "" : "none";
-    const usesSave = !["slidingWall","summoningTrap"].includes(type.value);
+    const usesSave = type.value !== "summoningTrap";
     request.disabled = !usesSave;
     ability.disabled = dc.disabled = !usesSave || !request.checked;
     for (const input of [request,ability,dc]) input.closest(".form-group").hidden = !usesSave;
