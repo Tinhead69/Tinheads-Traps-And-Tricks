@@ -112,3 +112,45 @@ finishMidi({saves:new Set([token])});
 await new Promise(resolve=>setImmediate(resolve));
 assert.equal(wallRequest.getFlag(id,"saveOutcome"),"Success");
 assert.equal(wallRequest.getFlag(id,"saveToken"),null);
+
+const {wallSaveState,cancelWallSaves}=await import("../Scripts/trap-chat.mjs");
+await announceTrap(tile,token);
+const grouped=messages.at(-1), before=messages.length;
+const party=[token,{...token,id:"second",uuid:"Token.second",name:"Second"},{...token,id:"third",uuid:"Token.third",name:"Third"}];
+globalThis.fromUuid=async uuid=>uuid===tile.uuid?tile:party.find(t=>t.uuid===uuid);
+const refs=await Promise.all(party.map(t=>sendSave(t,tile,"Sliding Wall","dex",13,[],null,{wall:true})));
+assert.equal(messages.length,before);
+assert.equal(grouped.content.match(/data-wall-roll/g).length,3);
+const reply=(t,total,author=player)=>hooks.createChatMessage({...roll,author,rolls:[{total}],
+  speaker:{...roll.speaker,token:t.id},getFlag:(_,key)=>key==="wallReply"?{id:grouped.id,token:t.uuid}:null});
+await reply(token,17,other);
+assert.equal(wallSaveState(refs[0]),"Pending");
+await Promise.all([reply(party[1],8),reply(token,15)]);
+assert.deepEqual(refs.map(wallSaveState),["Success (15)","Failure (8)","Pending"]);
+assert.equal(grouped.content.match(/data-wall-roll/g).length,1);
+await cancelWallSaves(grouped);
+await reply(party[2],18);
+assert.deepEqual(refs.map(wallSaveState),["Success (15)","Failure (8)","Cancelled"]);
+assert.equal(messages.length,before);
+await announceTrap(tile,null);
+const count=messages.length;
+const midiRefs=await Promise.all(party.map(t=>sendSave(t,tile,"Sliding Wall","dex",13,[],async()=>({saves:new Set([t])}),{wall:true})));
+await new Promise(resolve=>setImmediate(resolve));
+assert.deepEqual(midiRefs.map(wallSaveState),["Success","Success","Success"]);
+assert.equal(messages.length,count);
+
+player.active=true;
+token.actor.system={abilities:{str:{value:14}},attributes:{movement:{walk:30}}};
+token.parent.grid={isSquare:true,distance:5};
+globalThis.fromUuidSync=uuid=>uuid===tile.uuid?tile:party.find(t=>t.uuid===uuid);
+await announceTrap(tile,null);
+const card=messages.at(-1);
+const dives=await Promise.all(party.slice(0,2).map(t=>sendSave(t,tile,"Sliding Wall","dex",13,[],null,{wall:true,dive:{mode:"jump"}})));
+for (const [i,t] of party.slice(0,2).entries()) await hooks.createChatMessage({...roll,author:player,rolls:[{total:i?8:17}],
+  speaker:{...roll.speaker,token:t.id},getFlag:(_,key)=>key==="wallReply"?{id:card.id,token:t.uuid}:null});
+assert.deepEqual(dives.map(wallSaveState),["Success (17) · Pending reaction (7 ft)","Failure (8)"]);
+const pass=user=>hooks.updateUser(user,{flags:{[id]:{wallDecision:{id:card.id,uuid:token.uuid,point:null}}}},{},user.id);
+await pass(other);
+assert.match(wallSaveState(dives[0]),/Pending/);
+await pass(player);
+assert.equal(wallSaveState(dives[0]),"Success (17) · Stayed");

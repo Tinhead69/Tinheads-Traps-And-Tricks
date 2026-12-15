@@ -183,6 +183,9 @@ Hooks.once("init", () => {
     static defineSchema() {
       return {
         tileId:tileField(),
+        diveMode:new StringField({initial:"jump",choices:{jump:"Standing long jump",half:"Half walking speed",fixed:"Fixed distance",none:"None"},label:"Reaction on success"}),
+        diveFeet:new NumberField({initial:5,min:1,integer:true,label:"Fixed distance (ft)"}),
+        diveMinimum:new BooleanField({initial:false,label:"Minimum 5 ft standing jump"}),
         barrier:new StringField({initial:"",label:"Barrier endpoints",hint:"Enter x1,y1,x2,y2 in scene pixels. The wall slides from the first endpoint."}),
         requestSave:new BooleanField({initial:true,label:"Request saves along the wall"}),
         saveAbility:new StringField({initial:"dex",choices:SAVE_ABILITIES,label:"Saving throw ability"}),
@@ -799,7 +802,7 @@ registerTrap("poisonGas", async ({tile, action, noActor}) => {
 registerTrap("dart", triggerDartWall);
 registerTrap("spell", postSpellTrap);
 registerTrap("slidingWall", context=>closeSlidingWall(context,(token,settings,tile)=>
-  requestSavingThrow(token,getSaveDC(settings.saveDC),"Sliding Wall",settings.saveAbility ?? "dex",null,tile,{background:true})));
+  requestSavingThrow(token,getSaveDC(settings.saveDC),"Sliding Wall",settings.saveAbility ?? "dex",null,tile,{wall:true,dive:{mode:settings.diveMode ?? "jump",feet:settings.diveFeet ?? 5,minimum:!!settings.diveMinimum,barrier:settings.barrier}})));
 registerTrap("summoningTrap", triggerSummoningTrap);
 for (const [type,info] of Object.entries(areaTraps)) registerTrap(type, async ({tile,behavior,action,noActor}) => {
   const region = behavior.region;

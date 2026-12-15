@@ -10,7 +10,7 @@ const tokens=[
   blocker,token("North",50,150),token("South",50,250),
   token("Pressure plate",50,550),token("Next row",50,350),
   token("Past end",250,150),token("Below",50,200,"down"),
-  token("Large",160,380,{id:"up"},200)
+  token("Large",160,350,{id:"up"},200),token("Large beyond",160,380,{id:"up"},200)
 ];
 const tile={id:"t",uuid:"tile.t"};
 let created=0;
@@ -26,6 +26,12 @@ const expected=[["In path",true],["North",false],["South",false],["Large",false]
 for(const line of [c,[200,200,0,200]]) {
   assert.deepEqual(wallTargets(scene,line,["up"]).map(r=>[r.token.name,r.inPath]),expected);
 }
+const offset={grid:{size:100,distance:5,units:"ft"},tokens:[
+  token("Aelfis",50,50),token("Near",50,150),token("Exactly 5ft",50,199+100),token("Beyond",50,300)
+]};
+assert.deepEqual(wallTargets(offset,[0,199,200,199],["up"]).map(r=>r.token.name),["Near","Exactly 5ft"]);
+offset.grid.distance=10;
+assert.deepEqual(wallTargets(offset,[0,200,200,200],["up"]).map(r=>r.token.name),["Near"]);
 const diagonal={grid:scene.grid,tokens:[token("On diagonal",100,100),token("Off",500,100)]};
 assert.deepEqual(wallTargets(diagonal,[0,0,200,200],["up"]).map(r=>r.token.name),["On diagonal"]);
 assert.equal(wallTargets(diagonal,[100,0,100,200],["up"])[0].inPath,true);

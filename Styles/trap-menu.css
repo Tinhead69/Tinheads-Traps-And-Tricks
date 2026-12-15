@@ -77,3 +77,14 @@
 .trap-animator-card .card-content { margin: .45rem 0; }
 .trap-animator-card .card-buttons { display: grid; gap: .25rem; }
 .trap-animator-card .card-buttons button { width: 100%; height: auto; min-height: 2rem; white-space: normal; }
+
+.trap-wall-saves td { padding: .3rem; overflow-wrap: anywhere; }
+.trap-wall-saves td:last-child { text-align: center; }
+.trap-wall-saves button.wall-verdict {
+  display: inline-grid;
+  width: 1.8rem;
+  min-width: 0;
+  margin: .15rem;
+  padding: 0;
+  place-items: center;
+}

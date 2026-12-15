@@ -1,5 +1,6 @@
+import { occupiesBarrier } from "./wall-reaction.mjs";
 import { SAVE_ABILITIES } from "./trap-settings.mjs";
-import { cancelSave } from "./trap-chat.mjs";
+import { cancelSave, cancelWallSaves, wallSaveState } from "./trap-chat.mjs";
 
 const ID = "trap-animator";
 const FLAG = "slidingWallTile";
@@ -24,33 +25,15 @@ export function parseBarrier(value) {
   return c;
 }
 
-function occupiesBarrier(token, [x0,y0,x1,y1]) {
-  const {x,y} = token.getCenterPoint();
-  const {width,height} = token.getSize();
-  let enter = 0;
-  let leave = 1;
-  for (const [start,delta,min,max] of [
-    [x0,x1-x0,x-width/2,x+width/2], [y0,y1-y0,y-height/2,y+height/2]
-  ]) {
-    if (delta === 0) {
-      if (start <= min || start >= max) return false;
-      continue;
-    }
-    const near = (min-start)/delta;
-    const far = (max-start)/delta;
-    enter = Math.max(enter,Math.min(near,far));
-    leave = Math.min(leave,Math.max(near,far));
-  }
-  return enter < leave;
-}
-
 // Project the token footprint onto the barrier and its perpendicular.
 // Strict overlap excludes tokens beyond the ends or a full square away.
 export function wallTargets(scene,c,levels) {
   const [x,y,x1,y1] = c;
   const length = Math.hypot(x1-x,y1-y);
   const u = (x1-x)/length, v = (y1-y)/length;
-  const reach = scene.grid.size;
+  const {size:cell,distance=5,units="ft"}=scene.grid;
+  const feet=/^(m|metres?|meters?)$/i.test(units.trim()) ? 1.524 : 5;
+  const reach=cell*feet/(distance>0 ? distance : 5);
   const result = [];
   for (const token of scene.tokens) {
     const level = token.level?.id ?? token.level ?? token._source?.level;
@@ -63,10 +46,13 @@ export function wallTargets(scene,c,levels) {
     const along = (p.x-x)*u+(p.y-y)*v;
     const across = Math.abs((p.y-y)*u-(p.x-x)*v);
     const halfLength = (Math.abs(u)*size.width+Math.abs(v)*size.height)/2;
-    const halfDepth = (Math.abs(v)*size.width+Math.abs(u)*size.height)/2;
-    if (along+halfLength<=0 || along-halfLength>=length || across>=halfDepth+reach) continue;
-    if (Math.abs(p.x-(x+x1)/2) >= (Math.abs(x1-x)+size.width)/2+reach*Math.abs(v)
-      || Math.abs(p.y-(y+y1)/2) >= (Math.abs(y1-y)+size.height)/2+reach*Math.abs(u)) continue;
+    if (along+halfLength<=0 || along-halfLength>=length) continue;
+    // Measure to the nearest occupied cell centre, including large creatures.
+    const nx=Math.max(0,size.width-cell)/2, ny=Math.max(0,size.height-cell)/2;
+    const depth=Math.abs(v)*nx+Math.abs(u)*ny;
+    if (across>depth+reach+1e-6) continue;
+    const span=Math.abs(u)*nx+Math.abs(v)*ny;
+    if (Math.hypot(Math.max(0,-along-span,along-length-span),Math.max(0,across-depth))>reach+1e-6) continue;
     result.push({token,inPath:false});
   }
   return result;
@@ -81,7 +67,7 @@ function movementDetails(scene,c,levels,targets,requests,settings) {
   const rows=targets.map((token,i)=>{
     const request=requests[i];
     const current=request && game.messages.get(request.id);
-    const result=current?.getFlag(ID,"saveOutcome");
+    const result=request?.wallToken ? wallSaveState(request) : current?.getFlag(ID,"saveOutcome");
     const status=typeof result==="string" ? result : !request ? "Unavailable" :
       !current ? "Removed" : current.getFlag(ID,"saveToken") ? "Pending" : "Resolved";
     return "<tr><td>"+names([token])+"</td><td><strong>"+names([{name:status}])+"</strong></td></tr>";
@@ -89,7 +75,7 @@ function movementDetails(scene,c,levels,targets,requests,settings) {
   const ability=SAVE_ABILITIES[settings.saveAbility] ?? "Dexterity";
   const dc=Number(settings.saveDC)>0 ? Number(settings.saveDC) : 15;
   return (rows ? "<table><thead><tr><th>Character</th><th>"+ability+" · DC "+dc+"</th></tr></thead><tbody>"+rows+"</tbody></table>"+
-    "<p>Move successful divers to their chosen side. Clear the wall’s path before closing it.</p>" : "")+
+    "<p>Only successful saves allow a reaction. Use the chat card to pass. The GM resolves any tokens still blocking the wall.</p>" : "")+
     "<p><strong>In the path</strong> · "+(names(blockers)||"Clear")+"</p>";
 }
 
@@ -179,12 +165,15 @@ export async function closeSlidingWall({tile,action,noActor},requestSave) {
     if (!targets.length && !blockers.length) break;
     const proceed = await movementDialog(scene,c,levels,targets,requests,action.data);
     if (!proceed) {
-      for (const m of requests) if (m && game.messages.has(m.id)) await cancelSave(m);
+      for (const m of new Set(requests.map(r=>r && game.messages.get(r.id)))) {
+        if (m?.getFlag(ID,"wallSaves")) await cancelWallSaves(m);
+        else if (m) await cancelSave(m);
+      }
       return "Kept open by GM · Reset Trap to rearm";
     }
     if (!game.users.activeGM?.isSelf || scene.tiles.get(tile.id)!==tile || slidingWallIsClosed(tile)) return "Cancelled";
-    if (requests.some(m=>m && game.messages.has(m.id) && m.getFlag(ID,"saveToken"))) {
-      ui.notifications.warn("Resolve the remaining saves in chat before closing the wall.");
+    if (requests.some(m=>m && game.messages.has(m.id) && (m.wallToken ? wallSaveState(m).includes("Pending") : m.getFlag(ID,"saveToken")))) {
+      ui.notifications.warn("Resolve the remaining saves and reactions in chat before closing the wall.");
       continue;
     }
     if (!wallTargets(scene,c,levels).some(r=>r.inPath)) break;

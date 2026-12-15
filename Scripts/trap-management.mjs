@@ -1,4 +1,4 @@
-import { announceTrap, cancelCoverSaves, cancelSave, endAnnouncement } from "./trap-chat.mjs";
+import { cancelWallSaves, announceTrap, cancelCoverSaves, cancelSave, endAnnouncement } from "./trap-chat.mjs";
 import { removeUnusedSpell } from "./trap-maintenance.mjs";
 import { fallPreview, restoreCover, validateCover } from "./pit-cover.mjs";
 import { requestCheck, registerCheckOutcome } from "./trap-checks.mjs";
@@ -251,7 +251,7 @@ function configurations(tile) {
       area:!!(b.system.payload?.effectGeometry || b.system.payload?.effectRegionId)
     }});
     if (b.type === SLIDING_WALL) configs.push({behavior:b,type:"slidingWall",settings:{
-      behaviorUuid:b.uuid,barrier:b.system.barrier,levels:Array.from(region.levels ?? []),
+      behaviorUuid:b.uuid,barrier:b.system.barrier,diveMode:b.system.diveMode,diveFeet:b.system.diveFeet,diveMinimum:b.system.diveMinimum,levels:Array.from(region.levels ?? []),
       requestSave:b.system.requestSave ?? true,saveAbility:b.system.saveAbility ?? "dex",saveDC:b.system.saveDC ?? 15
     }});
     for (const type of ["swingingBlade","wallPress","fallingCeiling"]) if (b.type === `${ID}.${type}`) configs.push({behavior:b,type,settings:{
@@ -503,6 +503,7 @@ async function expireRequests(tile,messages) {
   for (const m of messages) {
     if (!m.author?.isGM) continue;
     const update={};
+    if (m.getFlag(ID,"wallSaves") && m.getFlag(ID,"saveTile")===tile.uuid) { await cancelWallSaves(m); continue; }
     if (jobs.has(m.id)) update[`flags.${ID}.completed`]=true;
     else if (jobs.has(m.getFlag(ID,"check")?.record)) update[`flags.${ID}.check`]=null;
     else if (m.getFlag(ID,"proposal")?.tile===tile.uuid && m.getFlag(ID,"spikePending")) update[`flags.${ID}.spikePending`]=null;

@@ -63,10 +63,9 @@ async function createTrap() {
     if (!settings.spawn || !canvas.ready || canvas.scene !== scene || canvas.level !== level) return;
   }
   if (type === "slidingWall") {
-    ui.notifications.info("Drag across the passage from the edge the wall should slide out of.");
-    const placement = await drawTrapArea((origin, pointer) => ({
-      type:"barrier", points:[origin.x,origin.y,pointer.x,pointer.y]
-    }));
+    ui.notifications.info("Drag from the edge the wall slides out of. " + (snapEnabled()
+      ? "Both ends snap to the nearest grid intersection." : "Release to set the other end."));
+    const placement = await drawBarrier();
     if (!placement || !canvas.ready || canvas.scene !== scene || canvas.level !== level) return;
     settings.barrier = parseBarrier(placement.points);
     if (!settings.barrier) return ui.notifications.warn("Draw a wall with two different endpoints.");
@@ -129,7 +128,13 @@ export function pitCellBounds(start,end,grid) {
     width:Math.abs(a.x-b.x)+grid.size,height:Math.abs(a.y-b.y)+grid.size};
 }
 
-export function drawTrapArea(makeSpellShape, {aimLine=false, fixedOrigin=null, selectCells=false} = {}) {
+export function drawBarrier() {
+  return drawTrapArea((origin,pointer)=>({
+    type:"barrier", points:[origin.x,origin.y,pointer.x,pointer.y]
+  }), {snapEndpoints:snapEnabled()});
+}
+
+export function drawTrapArea(makeSpellShape, {snapEndpoints=false, aimLine=false, fixedOrigin=null, selectCells=false} = {}) {
   const snap = selectCells || (!makeSpellShape && snapEnabled());
   const stage = canvas.stage;
   const rect = canvas.dimensions.rect;
@@ -160,6 +165,7 @@ export function drawTrapArea(makeSpellShape, {aimLine=false, fixedOrigin=null, s
     };
     const pointAt = event => {
       const point = event.getLocalPosition(stage);
+      if (snapEndpoints) return canvas.grid.getSnappedPoint(point,{mode:CONST.GRID_SNAPPING_MODES.VERTEX});
       if (snap) return {x:point.x,y:point.y};
       return { x: Math.round(point.x), y: Math.round(point.y) };
     };
@@ -202,6 +208,12 @@ export function drawTrapArea(makeSpellShape, {aimLine=false, fixedOrigin=null, s
       event.stopPropagation();
       if (aimLine && (!pressed || event.button !== 0)) return;
       pressed = false;
+      if (snapEndpoints && !hasDirection(pointAt(event))) {
+        origin=null;
+        overlay.clear();
+        ui.notifications.warn("Drag between two different grid intersections.");
+        return;
+      }
       if (aimLine && !hasDirection(pointAt(event))) return;
       if (makeSpellShape) return finish(makeSpellShape(origin, pointAt(event)));
       const area = areaAt(pointAt(event));
@@ -278,7 +290,7 @@ export async function createTrapDocuments(scene, bounds, type, level = null, set
         payload:{journalId:spellEntry.id, area:settings.area,
           ...(settings.effectShape ? {effectGeometry:{shapes:[settings.effectShape],levels:level ? [level.id] : []}} : {})}};
     } else if (type === "summoningTrap") system = {tileId:tile.uuid,activationMethod,summon};
-    else if (type === "slidingWall") system = {tileId:tile.uuid,barrier:barrier.join(","),activationMethod,...save};
+    else if (type === "slidingWall") system = {tileId:tile.uuid,barrier:barrier.join(","),diveMode:settings.diveMode ?? "jump",diveFeet:settings.diveFeet ?? 5,diveMinimum:!!settings.diveMinimum,activationMethod,...save};
     else if (["swingingBlade","wallPress","fallingCeiling"].includes(type)) system = {tileId:tile.uuid,activationMethod,...save};
     else if (type === "dart") system = {tileId:tile.uuid, wallId:"", activationMethod, ...save};
     else if (behavior === FLOOR_PIT) system = {tileId:tile.uuid, spikes:type === "spikedPit", ...pitSettings(settings), activationMethod, ...save};
@@ -334,6 +346,11 @@ export function configureTrap() {
         <div class="form-group"><label>Request saving throw</label><input name="requestSave" type="checkbox" checked></div>
         <div class="form-group"><label>Ability</label><select name="saveAbility">${abilities}</select></div>
         <div class="form-group"><label>Save DC</label><input name="saveDC" type="number" value="15" min="1" step="1" required></div>
+        <fieldset data-dive hidden>
+          <div class="form-group"><label>Reaction on success</label><select name="diveMode"><option value="jump">Standing long jump</option><option value="half">Half walking speed</option><option value="fixed">Fixed distance</option><option value="none">None</option></select></div>
+          <div class="form-group"><label>Fixed distance (ft)</label><input name="diveFeet" type="number" min="1" step="1" value="5" required></div>
+          <div class="form-group"><label>Minimum 5 ft standing jump</label><input type="checkbox" name="diveMinimum"></div>
+        </fieldset>
         <div data-pit-destination>
           <div class="form-group"><label>Pit destination</label><select name="pitCover"></select></div>
           <p class="hint">Draw once to create a matching cover and landing at least 10 ft below. Confirm the drop before placement, or link an existing cover.</p>
@@ -360,7 +377,7 @@ export function configureTrap() {
       const f = form.elements;
       const pit = ["pit","spikedPit"].includes(type) ? pitSettings({pitDepth:f.pitDepth.value,spikeDamage:type === "spikedPit" ? f.spikeDamage.value : undefined,spikeSave:type === "spikedPit" ? f.spikeSave.value : "none",spikeDC:f.spikeDC.value}) : {};
       if (type === "pit") pit.pitCover = f.pitCover.value;
-      return {type, ...pit, gasRadius, activationMethod:form.elements.activationMethod.value,...creationSettings({
+      return {type, ...pit, ...(type==="slidingWall"?{diveMode:f.diveMode.value,diveFeet:f.diveFeet.valueAsNumber || 5,diveMinimum:f.diveMinimum.checked}:{}), gasRadius, activationMethod:form.elements.activationMethod.value,...creationSettings({
         requestSave:form.elements.requestSave.checked,
         saveAbility:form.elements.saveAbility.value,saveDC:form.elements.saveDC.value
       })};
@@ -390,7 +407,18 @@ export function bindTrapConfiguration(element) {
   const spikes = element.querySelector("[data-spikes]");
   const spikeSave = spikes.querySelector('[name="spikeSave"]');
   const spikeDC = spikes.querySelector('[name="spikeDC"]');
+  const dive=element.querySelector("[data-dive]");
+  dive?.addEventListener("change",()=>update());
   const update = () => {
+    if (dive) {
+      dive.disabled=dive.hidden=type.value!=="slidingWall" || !request.checked;
+      dive.style.display=dive.hidden?"none":"";
+      for (const [field,mode] of [["diveFeet","fixed"],["diveMinimum","jump"]]) {
+        const input=dive.querySelector('[name="'+field+'"]');
+        input.disabled=dive.querySelector("select").value!==mode;
+        input.closest(".form-group").style.display=input.disabled?"none":"";
+      }
+    }
     const pit = ["pit","spikedPit"].includes(type.value);
     cover.closest("[data-pit-destination]").hidden = type.value !== "pit";
     const lower = type.value === "pit" && !!cover.value;
