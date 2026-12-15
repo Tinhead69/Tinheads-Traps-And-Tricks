@@ -1,6 +1,7 @@
 import { pitSettings, SPIKE_SAVES } from "./trap-cards.mjs";
 import { ACTIVATION_METHODS, MOVEMENT_WALL_RESTRICTION, SAVE_ABILITIES, creationSettings } from "./trap-settings.mjs";
 import { FLOOR_PIT, saveSnapshot } from "./tile-snapshot.mjs";
+import { confirmFall, createPitSurfaces, fillCoverChoices, removePitSurfaces, validateCover } from "./pit-cover.mjs";
 import { configureSpellTrap, spellAreaShape, storePrivateSpell } from "./spell-trap.mjs";
 import { SLIDING_WALL, parseBarrier } from "./sliding-wall.mjs";
 import { SUMMONING_TRAP, configureSummoningTrap, summoningSettings } from "./summoning-trap.mjs";
@@ -71,6 +72,10 @@ async function createTrap() {
     const center = {x:bounds.x+bounds.width/2, y:bounds.y+bounds.height/2};
     settings.effectShape = await placeSpellArea(settings.area, scene, center);
     if (!settings.effectShape || !canvas.ready || canvas.scene !== scene || canvas.level !== level) return;
+  }
+  if (settings.pitCover) {
+    if (!await confirmFall(scene,level,bounds,settings.pitCover)) return;
+    if (!canvas.ready || canvas.scene !== scene || canvas.level !== level) return;
   }
   const { tile } = await createTrapDocuments(scene, bounds, type, level, settings);
   tile.object?.control({ releaseOthers: true });
@@ -233,7 +238,7 @@ export async function createTrapDocuments(scene, bounds, type, level = null, set
     [tile] = await scene.createEmbeddedDocuments("Tile", [{
       name, x: bounds.x + bounds.width / 2, y: bounds.y + bounds.height / 2,
       width: bounds.width, height: bounds.height, anchorX: 0.5, anchorY: 0.5,
-      rotation: 0, elevation: level?.elevation.bottom ?? 0,
+      rotation: 0, elevation: (settings.pitCover ? level?.elevation.base : level?.elevation.bottom) ?? 0,
       texture: { src: `modules/${ID}/art/transparent.svg`, fit: "fill" }
     }]);
     if (!tile) throw new Error("Foundry could not create the trap tile.");
@@ -241,6 +246,9 @@ export async function createTrapDocuments(scene, bounds, type, level = null, set
       if (!tile.object) throw new Error("Foundry could not display the new trap tile.");
       await tile.object.draw();
       await saveSnapshot(tile.object, tile);
+      if (settings.pitCover?.startsWith("new:")) {
+        settings.pitCover = await createPitSurfaces(tile,level,settings.pitCover.slice(4));
+      } else if (settings.pitCover) validateCover(tile, settings.pitCover);
     }
     if (!canvas.ready || canvas.scene !== scene || (canvas.level ?? null) !== level) {
       throw new Error("The viewed scene or level changed during trap creation. Create the trap again on the desired floor.");
@@ -292,6 +300,7 @@ export async function createTrapDocuments(scene, bounds, type, level = null, set
     if (cloudRegion) await cloudRegion.delete();
     if (region) await region.delete();
     if (spellEntry) await spellEntry.delete();
+    if (tile && settings.pitCover) await removePitSurfaces(tile);
     if (tile) await tile.delete();
     throw error;
   }
@@ -312,6 +321,10 @@ export function configureTrap() {
         <div class="form-group"><label>Request saving throw</label><input name="requestSave" type="checkbox" checked></div>
         <div class="form-group"><label>Ability</label><select name="saveAbility">${abilities}</select></div>
         <div class="form-group"><label>Save DC</label><input name="saveDC" type="number" value="15" min="1" step="1" required></div>
+        <div data-pit-destination>
+          <div class="form-group"><label>Pit destination</label><select name="pitCover"></select></div>
+          <p class="hint">Draw once to create a matching cover and landing at least 10 ft below. Confirm the drop before placement, or link an existing cover.</p>
+        </div>
         <div class="form-group" data-pit-depth><label>Pit depth (ft)</label><input name="pitDepth" type="number" required min="1" step="1" value="10"></div>
         <fieldset data-spikes><legend>Spike effects</legend>
           <div class="form-group"><label>Extra piercing damage</label><input name="spikeDamage" type="text" required value="2d6"></div>
@@ -333,6 +346,7 @@ export function configureTrap() {
       if (type === "poisonGas" && !(gasRadius > 0)) throw new Error("Enter a positive gas radius.");
       const f = form.elements;
       const pit = ["pit","spikedPit"].includes(type) ? pitSettings({pitDepth:f.pitDepth.value,spikeDamage:type === "spikedPit" ? f.spikeDamage.value : undefined,spikeSave:type === "spikedPit" ? f.spikeSave.value : "none",spikeDC:f.spikeDC.value}) : {};
+      if (Object.hasOwn(pit,"pitDepth")) pit.pitCover = f.pitCover.value;
       return {type, ...pit, gasRadius, activationMethod:form.elements.activationMethod.value,...creationSettings({
         requestSave:form.elements.requestSave.checked,
         saveAbility:form.elements.saveAbility.value,saveDC:form.elements.saveDC.value
@@ -357,13 +371,16 @@ export function bindTrapConfiguration(element) {
   const radiusInput = element.querySelector('[name="gasRadius"]');
   const method = element.querySelector('[name="activationMethod"]');
   const depth = element.querySelector("[data-pit-depth]");
+  const cover = element.querySelector('[name="pitCover"]');
+  fillCoverChoices(cover,canvas.scene,canvas.level?.id,canvas.level?.elevation.base,"",true);
   const spikes = element.querySelector("[data-spikes]");
   const spikeSave = spikes.querySelector('[name="spikeSave"]');
   const spikeDC = spikes.querySelector('[name="spikeDC"]');
   const update = () => {
     const pit = ["pit","spikedPit"].includes(type.value);
-    depth.style.display = pit ? "" : "none";
-    depth.querySelector("input").disabled = !pit;
+    cover.closest("[data-pit-destination]").hidden = !pit;
+    depth.style.display = pit && !cover.value ? "" : "none";
+    depth.querySelector("input").disabled = !pit || !!cover.value;
     spikes.disabled = type.value !== "spikedPit";
     spikes.style.display = spikes.disabled ? "none" : "";
     spikeDC.disabled = spikeSave.value === "none";
@@ -391,6 +408,7 @@ export function bindTrapConfiguration(element) {
     update();
   });
   spikeSave.addEventListener("change",update);
+  cover.addEventListener("change",update);
   request.addEventListener("change",update);
   update();
 }

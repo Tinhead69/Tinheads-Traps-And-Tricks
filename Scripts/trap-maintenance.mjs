@@ -1,5 +1,6 @@
 import { privateSpellEntry, removeLegacySpellRegion } from "./spell-trap.mjs";
 import { saveSnapshot } from "./tile-snapshot.mjs";
+import { alignOpening, removePitSurfaces, restoreCover } from "./pit-cover.mjs";
 
 const ID="trap-animator";
 const jobs=new Map();
@@ -31,6 +32,10 @@ export async function removeUnusedSpell(id) {
 async function cleanup(tile) {
   const scene=tile.parent;
   if (scene.tiles.get(tile.id)) return;
+  const generated = [...scene.regions].some(r=>r.getFlag(ID,"pitOwner")===tile.uuid
+    && [...r.behaviors].some(b=>b.uuid===tile.getFlag(ID,"pitOpen")?.cover));
+  if (!generated) await restoreCover(tile).catch(error=>ui.notifications.warn(error.message));
+  await removePitSurfaces(tile);
   for (const region of [...scene.regions]) {
     const matches=linked(tile,region);
     if (!matches.length) continue;
@@ -56,8 +61,14 @@ function anchoredShapes(shapes,center) {
 async function align(tile) {
   if (tile.parent.tiles.get(tile.id)!==tile) return;
   const center=tile.shape.center;
+  const landing=[...tile.parent.regions].find(r=>r.getFlag(ID,"pitOwner")===tile.uuid && r.getFlag(ID,"pitRole")==="landing");
+  if (landing) await alignOpening(tile,tile.getFlag(ID,"baseSnapshot")?.levelId,landing.elevation.bottom);
   let pit=false;
   for (const region of tile.parent.regions) {
+    if (region.getFlag(ID,"pitOwner")===tile.uuid) {
+      await region.update({shapes:[tile.shape.toObject()]});
+      continue;
+    }
     const [b]=linked(tile,region);
     if (!b || !managed(tile,region,b)) continue;
     const cloud=b.system.areaRole==="cloud";

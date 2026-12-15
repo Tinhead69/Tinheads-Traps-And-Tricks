@@ -2,6 +2,7 @@ import { pitSettings, pitEffects, SPIKE_SAVES, trapCard } from "./trap-cards.mjs
 import { ACTIVATION_METHODS, MOVEMENT_WALL_RESTRICTION, SAVE_ABILITIES, getSaveAbility, registerTrapSettings, requiresGroundContact, usesMidiQol } from "./trap-settings.mjs";
 import { proposeTrap, registerTrap } from "./trap-management.mjs";
 import { FLOOR_PIT, openFloorPit, sceneDocumentById } from "./tile-snapshot.mjs";
+import { fillCoverChoices, releaseCover, validateCover } from "./pit-cover.mjs";
 import "./trap-creation.mjs";
 import "./trap-markers.mjs";
 import { migrateSpellGlyphs, postSpellTrap, spellTrapPayload } from "./spell-trap.mjs";
@@ -63,6 +64,7 @@ Hooks.once("init", () => {
         requestSave: new BooleanField({ initial: true, label: "Request saving throw (D&D 5e)" }),
         saveAbility: new StringField({ initial:"dex", choices:SAVE_ABILITIES, label:"Saving throw ability" }),
         saveDC: new NumberField({ initial: DEFAULT_SAVE_DC, min: 1, integer: true, label: "Save DC" }),
+        pitCover:new StringField({initial:"",label:"Pit destination",hint:"Select only the dedicated pit cover. Its entire surface opens. D&D 5e handles the fall and damage."}),
         pitDepth:new NumberField({initial:10,min:1,integer:true,label:"Pit depth (ft)"}),
         spikeDamage:new StringField({initial:"2d6",label:"Extra piercing damage",hint:"For spiked pits only. Example: 2d6 or 1d8+3.",validate:value=>{try {pitSettings({spikeDamage:value});return true;} catch {return false;}}}),
         spikeSave:new StringField({initial:"none",choices:SPIKE_SAVES,label:"Spike save"}),
@@ -260,13 +262,26 @@ Hooks.on("renderRegionBehaviorConfig", (app,html) => {
   const field = name => html.querySelector('[name="system.'+name+'"]');
   const spikes = field("spikes"), save = field("spikeSave");
   if (!spikes || !save) return;
+  const input = field("pitCover");
+  const cover = document.createElement("select");
+  if (input) {
+    const scene = app.document.parent.parent;
+    const tile = sceneDocumentById(scene.tiles,app.document.system.tileId);
+    cover.name = input.name;
+    fillCoverChoices(cover,scene,tile?.getFlag(ID,"baseSnapshot")?.levelId ?? canvas.level?.id,
+      tile?.elevation ?? canvas.level?.elevation.bottom,app.document.system.pitCover);
+    input.replaceWith(cover);
+  }
   const refresh = () => {
+    const depth = field("pitDepth")?.closest(".form-group");
+    if (depth) depth.style.display = cover.value ? "none" : "";
     for (const key of ["spikeSave","spikeDamage","spikeDC"]) {
       const row = field(key)?.closest(".form-group");
       if (row) row.style.display = spikes.checked && (key !== "spikeDC" || save.value !== "none") ? "" : "none";
     }
   };
   spikes.addEventListener("change",refresh);
+  cover.addEventListener("change",refresh);
   save.addEventListener("change",refresh);
   refresh();
 });
@@ -816,7 +831,34 @@ for (const [type,info] of Object.entries(areaTraps)) registerTrap(type, async ({
       {formula:"2d6",type:info.damage},tile);
   }
 });
+registerTrap("prepareCover", async ({tile,tokens,settings}) => {
+  validateCover(tile,settings.pitCover);
+  if (!tokens.length || !settings.requestSave) return true;
+  const effects = pitEffects(settings);
+  for (const token of tokens) {
+    await requestSavingThrow(token,getSaveDC(settings.saveDC),"Pit cover",settings.saveAbility,effects.damage,tile);
+  }
+  return foundry.applications.api.DialogV2.wait({
+    window:{title:"Resolve the pit save"},modal:false,rejectClose:false,
+    content:"<p>Resolve the save and move anyone who escaped clear of the cover. Opening it removes support for everyone still on it. The GM can then click Falling to resolve each fall.</p>",
+    buttons:[
+      {action:"open",label:"Open cover",callback:()=>true},
+      {action:"cancel",label:"Keep closed",default:true,callback:()=>false}
+    ]
+  });
+});
 registerTrap("pit", async ({tile,tokens,action}) => {
+  const cover = action.data.pitCover;
+  if (cover) {
+    await openFloorPit(tile,action.data.spikes,cover);
+    if (tile.getFlag(ID,"pitOpen")?.cover !== cover) throw new Error("Reset the pit and capture its base before triggering again.");
+    await releaseCover(tile,cover);
+    const effects = pitEffects(action.data);
+    if (!action.data.requestSave && effects.spike && tokens.length) {
+      await requestSavingThrow(tokens[0],effects.spikeDC,"Pit Spikes",effects.spikeSave,effects.spike,tile);
+    }
+    return;
+  }
   if (!tile.getFlag(ID,"pitOpen")) await openFloorPit(tile, action.data.spikes ?? false);
   if (game.system.id !== "dnd5e") return;
   const settings = action.data;

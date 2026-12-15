@@ -1,4 +1,5 @@
 import { removeUnusedSpell } from "./trap-maintenance.mjs";
+import { fallPreview, restoreCover, validateCover } from "./pit-cover.mjs";
 import { requestCheck, registerCheckOutcome } from "./trap-checks.mjs";
 import { pitSettings, pitEffects, trapCard } from "./trap-cards.mjs";
 import { trapEntries } from "./trap-markers.mjs";
@@ -45,6 +46,12 @@ Hooks.on("createChatMessage", (message, _options, userId) => {
 export async function proposeTrap({tile, tokens = [], type, settings = {}, movement, manual = false, targetMode, confirmed = false}) {
   if (!game.users.activeGM?.isSelf || unavailable(tile)) return;
   if (type === "pit" && tile.getFlag(ID, "pitOpen")) return;
+  if (type === "pit" && settings.pitCover) {
+    try {
+      validateCover(tile,settings.pitCover);
+      settings = {...settings,fall:fallPreview(tile.parent,tile.getFlag(ID,"baseSnapshot").levelId,tile.elevation,tile.shape.center)};
+    } catch (error) { return ui.notifications.warn(error.message); }
+  }
   if (type === "slidingWall" && slidingWallIsClosed(tile)) return;
   if (type === "summoningTrap" && ![undefined,"ready"].includes(summoningState(tile))) return;
   const generation = tile.getFlag(ID,"disarmGeneration") ?? 0;
@@ -87,7 +94,8 @@ export async function proposeTrap({tile, tokens = [], type, settings = {}, movem
   }
 }
 function card(p, name) {
-  const description = p.noActor ? "Activate the trap without targeting creatures or requesting saves."
+  const description = p.type==="pit" && p.settings.pitCover ? pitEffects(p.settings).summary
+    : p.noActor ? "Activate the trap without targeting creatures or requesting saves."
     : p.type === "pit" ? pitEffects(p.settings).summary
     : p.type === "poisonGas"
     ? "Triggering releases gas into the entire region. Every token inside can be affected."
@@ -143,11 +151,26 @@ export async function resolveTrap(message, decision) {
             && (!p.settings?.behaviorUuid || p.settings.behaviorUuid === config.behavior?.uuid));
           if (candidates.length !== 1 || !handlers.has(p.type)) throw new Error("The trap configuration changed. Request a new confirmation.");
           const [{settings,behavior}] = candidates;
-          if (p.type === "pit" && !p.noActor) pit = pitEffects(settings);
+          if (p.type === "pit" && settings.pitCover) {
+            settings.fall = fallPreview(tile.parent,tile.getFlag(ID,"baseSnapshot")?.levelId,tile.elevation,tile.shape.center);
+            if (settings.pitCover!==p.settings.pitCover || settings.fall.distance!==p.settings.fall?.distance)
+              throw new Error("Pit destination changed. Request a new confirmation.");
+          }
+          if (p.type === "pit" && (!p.noActor || settings.pitCover)) pit = pitEffects(settings);
           // Claim synchronously before awaiting the document write or any effects.
           if (!game.users.activeGM?.isSelf) return;
           claimed = tile.uuid;
           changing.add(claimed);
+          if (p.type === "pit" && settings.pitCover) {
+            const proceed = await handlers.get("prepareCover")({tile,tokens:token ? [token] : [],settings});
+            if (!proceed) {
+              await updateTrapCard(message,resultCard("Cover kept closed"));
+              return;
+            }
+            if (!game.users.activeGM?.isSelf || tile.parent.tiles.get(tile.id)!==tile
+              || behavior.system.pitCover!==settings.pitCover) throw new Error("Trap changed while resolving the save.");
+            validateCover(tile,settings.pitCover);
+          }
           await tile.setFlag(ID,"triggered",true);
           await retireCards(tile,"Cancelled because the trap already triggered",message.id);
           await updateTrapCard(message,resultCard(status));
@@ -169,7 +192,7 @@ export async function resolveTrap(message, decision) {
     await updateTrapCard(message,resultCard(status));
   } catch (error) {
     console.error("Trap Animator | GM decision failed",error);
-    ui.notifications.error("Trap resolution failed. Check the console and trap state before resetting.");
+    ui.notifications.error("Trap resolution failed. "+error.message);
   } finally {
     if (claimed) changing.delete(claimed);
     busy.delete(message.id);
@@ -494,6 +517,7 @@ export async function resetTrap(tile,quiet=false,messages=game.messages) {
   }
   changing.add(tile.uuid);
   try {
+    await restoreCover(tile);
     await openSlidingWall(tile);
     await resetSummoningTrap(tile);
     await expireRequests(tile,messages);

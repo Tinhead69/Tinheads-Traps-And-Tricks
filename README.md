@@ -8,6 +8,16 @@ Trap Animator adds **Floor Pit**, **Dart Wall**, and **Poison Gas** to Foundry�
 2. Extract the ZIP into your Foundry user data directory’s `Data/modules` folder. The manifest should end up at `Data/modules/trap-animator/module.json`.
 3. Restart Foundry if it was running. Launch your world and enable **Trap Animator** under **Game Settings → Manage Modules**.
 
+## Lower-floor pits (0.5.1)
+
+Use Foundry v14 with D&D 5e falling automation enabled. In **Tiles → Create Trap**, choose **Pit Trap** or **Spiked Pit**. Under **Pit destination**, select **Create pit to** the lower level and draw the opening once. The module creates the trigger, a separate cover and a solid landing at the same map coordinates. The landing belongs to both levels. The selected levels determine the drop. Standard pits still use the depth field.
+
+On maps measured in feet, choose a floor at least 10 ft below. Review the starting and landing elevations, distance and expected bludgeoning dice before confirming. The trigger card checks the drop again. The preview excludes spikes and character-specific effects.
+
+The module cuts a matching hole in a dedicated upper floor Region with one level and a single Define Surface behaviour. Shared or multi-behaviour floors and intervening surfaces that block the drop require manual setup. If you already have a dedicated cover and landing, choose **Lower floor** with the cover's name instead and draw over that cover. Only link a surface that can be disabled in its entirety. Keep a manually linked cover aligned with the trap. Generated surfaces and openings follow the tile and are removed with it. Leave the generated hole shape unedited so the module can identify it during cleanup.
+
+Confirm **Trigger Trap**. If a save is requested, resolve it and move anyone who escaped off the cover before choosing **Open cover**. Everyone still on the opening loses support, even during a manual activation without a target. Click the native **Falling** indicator as GM to descend and resolve fall damage. Spike damage is separate. The pit stays open until **Reset Trap** or a scene reset restores the cover. Resetting does not lift a character who already landed.
+
 ## Automatic free JB2A animations (0.2.37)
 
 Enable **JB2A Free Content** (`JB2A_DnD5e`) and **Sequencer** in your world. Existing and newly placed traps automatically get a free clip based on the trap type. It plays once at the center of the tile when the GM confirms **Trigger Trap**, alongside the built-in effects.

@@ -176,7 +176,7 @@ function renderSnapshot(placeable, frame) {
   }
 }
 
-export async function openFloorPit(tile, spikes = false) {
+export async function openFloorPit(tile, spikes = false, cover = "") {
   if (tile.getFlag(ID, OPEN) || opening.has(tile) || editing.has(tile)) return;
   const saved = tile.getFlag(ID, FLAG);
   if (!saved?.src || !matchesFrame(tile, saved.frame)) {
@@ -185,7 +185,7 @@ export async function openFloorPit(tile, spikes = false) {
   }
   opening.add(tile);
   try {
-    await tile.setFlag(ID, OPEN, { spikes });
+    await tile.setFlag(ID, OPEN, cover ? { spikes, cover } : { spikes });
   } finally {
     opening.delete(tile);
   }
