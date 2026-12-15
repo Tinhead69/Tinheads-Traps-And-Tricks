@@ -49,10 +49,13 @@ async function createTrap() {
   if (verticesEnabled() && !canvas.grid.isSquare) {
     ui.notifications.warn("Trap snapping needs a square grid. Using freehand placement on this scene.");
   }
-  ui.notifications.info(snapEnabled()
+  const selectCells = !!settings.pitCover && canvas.grid.isSquare;
+  ui.notifications.info(selectCells
+    ? "Click one square or drag from the first square to the last in any direction. Escape cancels."
+    : snapEnabled()
     ? "Click for one square or drag from the top left. Release to set the size. Escape cancels placement."
     : "Drag the trap area on the map. Escape cancels placement.");
-  const bounds = await drawTrapArea();
+  const bounds = await drawTrapArea(null,{selectCells});
   if (!bounds || !canvas.ready || canvas.scene !== scene || canvas.level !== level) return;
   if (type === "summoningTrap") {
     ui.notifications.info("Draw the area where the creatures should appear.");
@@ -116,8 +119,18 @@ function gridBounds({x,y},pointer,grid) {
   return {x,y,width:extent(pointer.x-x),height:extent(pointer.y-y)};
 }
 
-export function drawTrapArea(makeSpellShape, {aimLine=false, fixedOrigin=null} = {}) {
-  const snap = !makeSpellShape && snapEnabled();
+export function pitCellBounds(start,end,grid) {
+  // A drag ending exactly on a grid line stops at that edge.
+  const inward = (a,b)=>Math.sign(b-a)*Math.min(0.01,Math.abs(b-a)/2);
+  const dx=inward(start.x,end.x), dy=inward(start.y,end.y);
+  const a=grid.getTopLeftPoint({x:start.x+dx,y:start.y+dy});
+  const b=grid.getTopLeftPoint({x:end.x-dx,y:end.y-dy});
+  return {x:Math.min(a.x,b.x),y:Math.min(a.y,b.y),
+    width:Math.abs(a.x-b.x)+grid.size,height:Math.abs(a.y-b.y)+grid.size};
+}
+
+export function drawTrapArea(makeSpellShape, {aimLine=false, fixedOrigin=null, selectCells=false} = {}) {
+  const snap = selectCells || (!makeSpellShape && snapEnabled());
   const stage = canvas.stage;
   const rect = canvas.dimensions.rect;
   const overlay = new PIXI.Graphics();
@@ -150,7 +163,7 @@ export function drawTrapArea(makeSpellShape, {aimLine=false, fixedOrigin=null} =
       if (snap) return {x:point.x,y:point.y};
       return { x: Math.round(point.x), y: Math.round(point.y) };
     };
-    const areaAt = point => snap ? gridBounds(origin,point,canvas.grid) : ({
+    const areaAt = point => selectCells ? pitCellBounds(origin ?? point,point,canvas.grid) : snap ? gridBounds(origin,point,canvas.grid) : ({
       x: Math.min(origin.x, point.x), y: Math.min(origin.y, point.y),
       width: Math.abs(point.x - origin.x), height: Math.abs(point.y - origin.y)
     });
@@ -161,11 +174,11 @@ export function drawTrapArea(makeSpellShape, {aimLine=false, fixedOrigin=null} =
       if (event.button === 2) return cancel();
       if (event.button !== 0) return;
       pressed = true;
-      if (!aimLine || !origin) origin = snap ? canvas.grid.getTopLeftPoint(pointAt(event)) : pointAt(event);
+      if (!aimLine || !origin) origin = snap && !selectCells ? canvas.grid.getTopLeftPoint(pointAt(event)) : pointAt(event);
       if (snap) preview(event);
     });
     function preview(event) {
-      if (!origin) return;
+      if (!origin && !selectCells) return;
       event.stopPropagation();
       const pointer = pointAt(event);
       if (aimLine && !hasDirection(pointer)) return overlay.clear();
@@ -346,7 +359,7 @@ export function configureTrap() {
       if (type === "poisonGas" && !(gasRadius > 0)) throw new Error("Enter a positive gas radius.");
       const f = form.elements;
       const pit = ["pit","spikedPit"].includes(type) ? pitSettings({pitDepth:f.pitDepth.value,spikeDamage:type === "spikedPit" ? f.spikeDamage.value : undefined,spikeSave:type === "spikedPit" ? f.spikeSave.value : "none",spikeDC:f.spikeDC.value}) : {};
-      if (Object.hasOwn(pit,"pitDepth")) pit.pitCover = f.pitCover.value;
+      if (type === "pit") pit.pitCover = f.pitCover.value;
       return {type, ...pit, gasRadius, activationMethod:form.elements.activationMethod.value,...creationSettings({
         requestSave:form.elements.requestSave.checked,
         saveAbility:form.elements.saveAbility.value,saveDC:form.elements.saveDC.value
@@ -362,7 +375,8 @@ export function bindTrapConfiguration(element) {
   const dc = element.querySelector('[name="saveDC"]');
   const {distance, units} = canvas.scene.grid;
   const square = distance && units ? "one " + distance + " " + units + " square" : "one grid square";
-  element.querySelector("[data-placement-guide]").textContent = snapEnabled()
+  const guide = element.querySelector("[data-placement-guide]");
+  const normalGuide = snapEnabled()
     ? "Click where you want " + square + ". For a larger trap, drag from the top-left corner down and right. The opposite corner snaps to the nearest grid intersection. Release to set the size."
     : "Drag on the map and release to set the trap size." + (canvas.grid.isSquare ? " Turn on Snap to Vertices in the Tiles toolbar to place a single square with one click." : "");
   const description = element.querySelector('[data-trap-description]');
@@ -378,9 +392,13 @@ export function bindTrapConfiguration(element) {
   const spikeDC = spikes.querySelector('[name="spikeDC"]');
   const update = () => {
     const pit = ["pit","spikedPit"].includes(type.value);
-    cover.closest("[data-pit-destination]").hidden = !pit;
-    depth.style.display = pit && !cover.value ? "" : "none";
-    depth.querySelector("input").disabled = !pit || !!cover.value;
+    cover.closest("[data-pit-destination]").hidden = type.value !== "pit";
+    const lower = type.value === "pit" && !!cover.value;
+    guide.textContent = lower && canvas.grid.isSquare
+      ? "Click a square or drag across whole squares in any direction. The highlighted area sets the trigger, cover and landing."
+      : normalGuide;
+    depth.style.display = pit && !lower ? "" : "none";
+    depth.querySelector("input").disabled = !pit || lower;
     spikes.disabled = type.value !== "spikedPit";
     spikes.style.display = spikes.disabled ? "none" : "";
     spikeDC.disabled = spikeSave.value === "none";

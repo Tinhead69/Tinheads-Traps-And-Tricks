@@ -1,4 +1,5 @@
-import { pitSettings, pitEffects, SPIKE_SAVES, trapCard } from "./trap-cards.mjs";
+import { sendSave, postDamage } from "./trap-chat.mjs";
+import { pitSettings, pitEffects, SPIKE_SAVES } from "./trap-cards.mjs";
 import { ACTIVATION_METHODS, MOVEMENT_WALL_RESTRICTION, SAVE_ABILITIES, getSaveAbility, registerTrapSettings, requiresGroundContact, usesMidiQol } from "./trap-settings.mjs";
 import { proposeTrap, registerTrap } from "./trap-management.mjs";
 import { FLOOR_PIT, openFloorPit, sceneDocumentById } from "./tile-snapshot.mjs";
@@ -275,6 +276,9 @@ Hooks.on("renderRegionBehaviorConfig", (app,html) => {
   const refresh = () => {
     const depth = field("pitDepth")?.closest(".form-group");
     if (depth) depth.style.display = cover.value ? "none" : "";
+    const spikeToggle = spikes.closest(".form-group");
+    if (spikeToggle) spikeToggle.style.display = cover.value ? "none" : "";
+    if (cover.value) spikes.checked = false;
     for (const key of ["spikeSave","spikeDamage","spikeDC"]) {
       const row = field(key)?.closest(".form-group");
       if (row) row.style.display = spikes.checked && (key !== "spikeDC" || save.value !== "none") ? "" : "none";
@@ -374,7 +378,6 @@ Hooks.on("renderChatMessageHTML", (message, html) => {
   if (!tokenUuid || !button || game.system.id !== "dnd5e") return;
 
   button.addEventListener("click", async () => {
-    if (usesMidiQol()) return ui.notifications.warn("Ask the GM to issue this save through Midi-QOL.");
     button.disabled = true;
     try {
       const token = await fromUuid(tokenUuid);
@@ -460,48 +463,27 @@ function getSaveDC(value) {
 async function requestSavingThrow(token, dc, name = "Dart Wall", saveAbility = "dex", damage = null, tile = null) {
   const ability = getSaveAbility(saveAbility);
   const parts = damage ? [damage].flat() : [];
-  const abilityName = SAVE_ABILITIES[ability];
-  const actor = token.actor;
-  if (!actor?.system.abilities?.[ability]) return;
-  if (usesMidiQol()) {
-    await requestMidiSave(token, name, ability, dc, parts);
-    return;
-  }
-  if (typeof actor.rollSavingThrow !== "function") return;
-  const whisper = game.users
-    .filter((user) => user.isGM || actor.testUserPermission(user, "OWNER"))
-    .map((user) => user.id);
-  if (!whisper.length) return;
-
-  const ChatMessage = CONFIG.ChatMessage.documentClass;
-  await ChatMessage.create({
-    speaker: ChatMessage.getSpeaker({ scene: token.parent, token, actor, alias: token.name }),
-    content: trapCard(name, `<p>DC ${dc} ${abilityName} saving throw</p>${parts.length ? "<p>On failure, take " + parts.map(d=>d.formula+" "+d.type).join(" and ") + " damage.</p>" : ""}`,
-      `<button type="button" data-trap-animator-save>Roll ${abilityName} Save</button>`),
-    whisper,
-    flags: { [ID]: { saveToken: token.uuid, saveTile:tile?.uuid, saveDC: dc, saveAbility: ability } }
-  });
+  if (!token.actor?.system.abilities?.[ability]) return;
+  const midi = usesMidiQol() && typeof globalThis.MidiQOL?.completeActivityUse==="function"
+    ? ()=>requestMidiSave(token,name,ability,dc) : null;
+  return sendSave(token,tile,name,ability,dc,parts,midi);
 }
 
-async function requestMidiSave(token, name, ability, dc, damage) {
-  const midi = globalThis.MidiQOL;
-  if (typeof midi?.completeActivityUse !== "function") {
-    ui.notifications.warn("Trap Animator could not access Midi-QOL’s save workflow. Check the installed Midi-QOL version.");
-    return;
-  }
-  try {
+// Midi-QOL handles saves and owner prompts. Leave damage out of the activity
+// so no automatic damage is applied before the GM approves the public card.
+async function requestMidiSave(token, name, ability, dc) {
+    const midi = globalThis.MidiQOL;
     const activityId = foundry.utils.randomID();
     const item = new CONFIG.Item.documentClass({
       _id:foundry.utils.randomID(), name, type:"feat",
       system:{activities:{[activityId]:{
         _id:activityId, name, type:"save",
         target:{affects:{type:"creature",count:"1"}},
-        save:{ability:[ability],dc:{calculation:"",formula:String(dc)}},
-        ...(damage.length && {damage:{onSave:"none",parts:damage.map(d=>({custom:{enabled:true,formula:d.formula},types:[d.type]}))}})
+        save:{ability:[ability],dc:{calculation:"",formula:String(dc)}}
       }}}
     },{parent:token.actor});
     const activity = item.system.activities.get(activityId);
-    const workflow = await midi.completeActivityUse(activity,{
+    return midi.completeActivityUse(activity,{
       consume:false,
       create:{measuredTemplate:false},
       midiOptions:{
@@ -510,11 +492,6 @@ async function requestMidiSave(token, name, ability, dc, damage) {
         workflowOptions:{targetConfirmation:"none",noOnUseMacro:true}
       }
     },{configure:false},{create:true});
-    if (!workflow || workflow.aborted) ui.notifications.warn(`Midi-QOL did not confirm the ${name} saving throw. Check the workflow before retrying.`);
-  } catch (error) {
-    console.error("Trap Animator | Midi-QOL saving throw failed", error);
-    ui.notifications.error(`Midi-QOL could not complete the ${name} saving throw. Check the workflow before retrying.`);
-  }
 }
 
 async function playOnViewedScene(effect) {
@@ -850,13 +827,9 @@ registerTrap("prepareCover", async ({tile,tokens,settings}) => {
 registerTrap("pit", async ({tile,tokens,action}) => {
   const cover = action.data.pitCover;
   if (cover) {
-    await openFloorPit(tile,action.data.spikes,cover);
+    await openFloorPit(tile,false,cover);
     if (tile.getFlag(ID,"pitOpen")?.cover !== cover) throw new Error("Reset the pit and capture its base before triggering again.");
     await releaseCover(tile,cover);
-    const effects = pitEffects(action.data);
-    if (!action.data.requestSave && effects.spike && tokens.length) {
-      await requestSavingThrow(tokens[0],effects.spikeDC,"Pit Spikes",effects.spikeSave,effects.spike,tile);
-    }
     return;
   }
   if (!tile.getFlag(ID,"pitOpen")) await openFloorPit(tile, action.data.spikes ?? false);
@@ -866,8 +839,9 @@ registerTrap("pit", async ({tile,tokens,action}) => {
   for (const token of tokens) {
     if (settings.requestSave ?? true) {
       await requestSavingThrow(token,getSaveDC(settings.saveDC),(settings.spikes ? "Spiked Pit" : "Pit Trap")+" · "+effects.pitDepth+" ft",settings.saveAbility,effects.damage,tile);
-    } else if (effects.spike) {
-      await requestSavingThrow(token,effects.spikeDC,"Pit Spikes",effects.spikeSave,effects.spike,tile);
+    } else {
+      await postDamage(token,effects.damage);
+      if (effects.spike) await requestSavingThrow(token,effects.spikeDC,"Pit Spikes",effects.spikeSave,effects.spike,tile);
     }
   }
 });

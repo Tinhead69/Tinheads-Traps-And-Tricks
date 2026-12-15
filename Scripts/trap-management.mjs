@@ -1,3 +1,4 @@
+import { announceTrap, cancelCoverSaves, cancelSave, endAnnouncement } from "./trap-chat.mjs";
 import { removeUnusedSpell } from "./trap-maintenance.mjs";
 import { fallPreview, restoreCover, validateCover } from "./pit-cover.mjs";
 import { requestCheck, registerCheckOutcome } from "./trap-checks.mjs";
@@ -49,7 +50,7 @@ export async function proposeTrap({tile, tokens = [], type, settings = {}, movem
   if (type === "pit" && settings.pitCover) {
     try {
       validateCover(tile,settings.pitCover);
-      settings = {...settings,fall:fallPreview(tile.parent,tile.getFlag(ID,"baseSnapshot").levelId,tile.elevation,tile.shape.center)};
+      settings = {...settings,spikes:false,fall:fallPreview(tile.parent,tile.getFlag(ID,"baseSnapshot").levelId,tile.elevation,tile.shape.center)};
     } catch (error) { return ui.notifications.warn(error.message); }
   }
   if (type === "slidingWall" && slidingWallIsClosed(tile)) return;
@@ -161,9 +162,11 @@ export async function resolveTrap(message, decision) {
           if (!game.users.activeGM?.isSelf) return;
           claimed = tile.uuid;
           changing.add(claimed);
+          if (!p.noActor) await announceTrap(tile,token);
           if (p.type === "pit" && settings.pitCover) {
             const proceed = await handlers.get("prepareCover")({tile,tokens:token ? [token] : [],settings});
             if (!proceed) {
+              await cancelCoverSaves(tile);
               await updateTrapCard(message,resultCard("Cover kept closed"));
               return;
             }
@@ -194,7 +197,7 @@ export async function resolveTrap(message, decision) {
     console.error("Trap Animator | GM decision failed",error);
     ui.notifications.error("Trap resolution failed. "+error.message);
   } finally {
-    if (claimed) changing.delete(claimed);
+    if (claimed) { endAnnouncement(claimed); changing.delete(claimed); }
     busy.delete(message.id);
     movements.delete(message.id);
   }
@@ -502,9 +505,12 @@ async function expireRequests(tile,messages) {
     if (jobs.has(m.id)) update[`flags.${ID}.completed`]=true;
     else if (jobs.has(m.getFlag(ID,"check")?.record)) update[`flags.${ID}.check`]=null;
     else if (m.getFlag(ID,"proposal")?.tile===tile.uuid && m.getFlag(ID,"spikePending")) update[`flags.${ID}.spikePending`]=null;
-    else if (m.getFlag(ID,"saveTile")===tile.uuid && m.getFlag(ID,"saveToken")) update[`flags.${ID}.saveToken`]=null;
+    else if (m.getFlag(ID,"saveTile")===tile.uuid && m.getFlag(ID,"saveToken")) {
+      if (m.getFlag(ID,"saveRequest")) { await cancelSave(m); continue; }
+      update[`flags.${ID}.saveToken`]=null;
+    }
     else continue;
-    const content=m.content?.replace(/<button\b[^>]*data-(?:trap-check|resolve-disarm|spike-save|trap-animator-save)\b[^>]*>[\s\S]*?<\/button>/gi,"") ?? "";
+    const content=m.content?.replace(/<button\b[^>]*data-(?:trap-check|resolve-disarm|spike-save|trap-animator-save|trap-save-roll)\b[^>]*>[\s\S]*?<\/button>/gi,"") ?? "";
     await m.update({...update,content:content.replace("Awaiting roll","Cancelled")+"<p><em>Request expired.</em></p>"});
   }
 }

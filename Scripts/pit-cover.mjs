@@ -34,7 +34,8 @@ export async function confirmFall(scene,level,bounds,destination) {
   const preview = fallPreview(scene,level.id,level.elevation.base,center,destination);
   return foundry.applications.api.DialogV2.confirm({
     window:{title:"Confirm pit drop"},rejectClose:false,
-    content:"<p>"+fallSummary(preview)+"</p><p>D&D 5e resolves the actual fall. Spike damage is separate.</p>"
+    content:"<p>"+fallSummary(preview)+"</p><p>D&D 5e resolves the fall and damage.</p>"
+      + (scene.grid?.size && scene.grid.isSquare ? "<p>Footprint "+bounds.width/scene.grid.size+" × "+bounds.height/scene.grid.size+" squares</p>" : "")
       + (destination.startsWith("new:") ? "<p>Create a matching cover and landing, and cut an opening in any dedicated upper floor surface here?</p>" : "<p>Use the selected cover?</p>")
   });
 }

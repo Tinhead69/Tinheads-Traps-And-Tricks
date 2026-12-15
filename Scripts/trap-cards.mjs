@@ -17,7 +17,7 @@ export function pitEffects(data) {
   const p = pitSettings(data);
   const dice = p.pitCover ? 0 : Math.min(20, Math.floor(p.pitDepth / 10));
   const damage = dice ? [{formula:dice+"d6",type:"bludgeoning"}] : [];
-  const spikes = data.spikes && p.spikeDamage !== "0" ? {formula:p.spikeDamage,type:"piercing"} : null;
+  const spikes = !p.pitCover && data.spikes && p.spikeDamage !== "0" ? {formula:p.spikeDamage,type:"piercing"} : null;
   const separate = spikes && p.spikeSave !== "none";
   if (spikes && !separate) damage.push(spikes);
   const detail = p.pitCover ? [fallSummary(data.fall),"D&D 5e resolves the fall and damage. Click Falling to descend."]

@@ -8,15 +8,21 @@ Trap Animator adds **Floor Pit**, **Dart Wall**, and **Poison Gas** to Foundry�
 2. Extract the ZIP into your Foundry user data directory’s `Data/modules` folder. The manifest should end up at `Data/modules/trap-animator/module.json`.
 3. Restart Foundry if it was running. Launch your world and enable **Trap Animator** under **Game Settings → Manage Modules**.
 
-## Lower-floor pits (0.5.1)
+## Trap chat (0.5.3)
 
-Use Foundry v14 with D&D 5e falling automation enabled. In **Tiles → Create Trap**, choose **Pit Trap** or **Spiked Pit**. Under **Pit destination**, select **Create pit to** the lower level and draw the opening once. The module creates the trigger, a separate cover and a solid landing at the same map coordinates. The landing belongs to both levels. The selected levels determine the drop. Standard pits still use the depth field.
+When the GM confirms a character-triggered trap, everyone sees the token's name and the announcement. The public card lists the save outcome for each affected token. Save requests go to that token's owners and all GMs. For saves without a roll result the active GM can record success or failure. Reset expires pending requests.
 
-On maps measured in feet, choose a floor at least 10 ft below. Review the starting and landing elevations, distance and expected bludgeoning dice before confirming. The trigger card checks the drop again. The preview excludes spikes and character-specific effects.
+For ordinary trap saves, Midi-QOL handles the roll when active and enabled. Its player save settings control the actual prompt. If it cannot report the result, check chat before using the fallback roll button. The module rolls configured damage separately and posts it publicly. Only the active GM can apply it to the original token. Spell glyphs retain the spell workflow. Lower-floor pits use the system's Falling damage card and GM controls.
+
+## Lower-floor pits (0.5.2)
+
+Use Foundry v14 with D&D 5e falling automation enabled. In **Tiles → Create Trap**, choose **Pit Trap**. Under **Pit destination**, select **Create pit to** the lower level. On square grids, click once for one square or drag from the first square to the last in any direction. The highlight shows the whole squares covered, even with Snap to Vertices off. The module creates the trigger, a separate cover and a solid landing at the same map coordinates. The landing belongs to both levels. Standard pits still use the depth field.
+
+On maps measured in feet, choose a floor at least 10 ft below. Review the starting and landing elevations, distance and expected bludgeoning dice before confirming. The trigger card checks the drop again. Lower-floor pits use native fall damage only. For spikes, choose **Spiked Pit** on a single floor.
 
 The module cuts a matching hole in a dedicated upper floor Region with one level and a single Define Surface behaviour. Shared or multi-behaviour floors and intervening surfaces that block the drop require manual setup. If you already have a dedicated cover and landing, choose **Lower floor** with the cover's name instead and draw over that cover. Only link a surface that can be disabled in its entirety. Keep a manually linked cover aligned with the trap. Generated surfaces and openings follow the tile and are removed with it. Leave the generated hole shape unedited so the module can identify it during cleanup.
 
-Confirm **Trigger Trap**. If a save is requested, resolve it and move anyone who escaped off the cover before choosing **Open cover**. Everyone still on the opening loses support, even during a manual activation without a target. Click the native **Falling** indicator as GM to descend and resolve fall damage. Spike damage is separate. The pit stays open until **Reset Trap** or a scene reset restores the cover. Resetting does not lift a character who already landed.
+Confirm **Trigger Trap**. If a save is requested, resolve it and move anyone who escaped off the cover before choosing **Open cover**. Everyone still on the opening loses support, even during a manual activation without a target. Click the native **Falling** indicator as GM to descend and resolve fall damage. The pit stays open until **Reset Trap** or a scene reset restores the cover. Resetting does not lift a character who already landed.
 
 ## Automatic free JB2A animations (0.2.37)
 
@@ -66,7 +72,7 @@ Set **Extra piercing damage** to a dice formula such as `2d6` (the default), `1d
 - **No save** adds the piercing damage to the fall.
 - **An ability** shows the spike DC (default 15). A successful spike save prevents only the piercing damage. If the creature fails the initial save, click **Fell? Request spike save** on the GM result card. Skip that button if the creature avoided the fall. With the initial save disabled, the spike save is requested directly.
 
-The GM card lists depth and damage. Resolve damage manually when no save is requested or when using the module’s own save cards. With Midi-QOL enabled, damage tied to a save is passed to its workflow. Existing pits use the new defaults until edited.
+The GM card lists depth and damage. For standard pits, a failed save or activation without a save produces a public damage card when there is a target and damage to roll.
 
 ### Use a pit with Monk’s Active Tile Triggers
 
@@ -165,7 +171,7 @@ The stone panel slides into view and creates a solid Foundry wall on the chosen 
 
 Choose **Create Trap → Swinging Blade** and draw the rectangle the blade will sweep. The default trigger is a pressure plate. When the GM confirms activation, the blade sweeps along the long axis of the drawn area and every token currently inside can be affected. **Trigger Manually** also works without choosing actors.
 
-The default save is Dexterity DC 15. A failure deals 2d6 slashing damage, and a successful save avoids it. When Trap Animator uses Midi-QOL, saves and damage go through its workflow. Otherwise, the save card gives the GM the failed-save damage to resolve.
+The default save is Dexterity DC 15. A failure rolls 2d6 slashing damage for GM approval, and a successful save avoids it.
 
 ## Summoning Trap
 

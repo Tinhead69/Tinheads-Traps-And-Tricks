@@ -5,7 +5,7 @@ const JB2A_SETTING = "useJb2a";
 export function registerTrapSettings() {
   game.settings.register(ID, MIDI_SETTING, {
     name:"Use Midi-QOL for traps",
-    hint:"When Midi-QOL is active, use it for trap saves and supported spell automation. Turn this off to use Trap Animator’s save cards and GM spell resolution.",
+    hint:"When Midi-QOL is active, use it for trap saves and supported spell automation. Trap damage requires GM approval. Turn this off to use Trap Animator’s save cards and GM spell resolution.",
     scope:"world",
     config:true,
     type:Boolean,

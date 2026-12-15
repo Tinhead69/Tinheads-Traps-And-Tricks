@@ -44,7 +44,7 @@ export function trapEntries(scene, level, allLevels=false) {
       const tile = sceneDocumentById(scene.tiles, behavior.system?.tileId);
       if (!behavior.type.startsWith(ID+".")) continue;
       const key=behavior.type.slice(ID.length+1);
-      const name=behavior.type===FLOOR_PIT ? (behavior.system.spikes ? "Spiked Pit" : "Pit Trap") : trapNames[key];
+      const name=behavior.type===FLOOR_PIT ? (behavior.system.spikes && !behavior.system.pitCover ? "Spiked Pit" : "Pit Trap") : trapNames[key];
       if (name) add(tile,name,behavior.system.activationMethod);
     }
   }
