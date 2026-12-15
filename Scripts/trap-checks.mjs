@@ -1,3 +1,4 @@
+import { trapDialog } from "./trap-dialog.mjs";
 import { trapCard } from "./trap-cards.mjs";
 import { SAVE_ABILITIES } from "./trap-settings.mjs";
 
@@ -40,6 +41,7 @@ export async function requestCheck(tile,disarm) {
   if (!tokens.length) return ui.notifications.warn("Place a character on the scene first.");
   const epoch = generation(tile);
   const check = await foundry.applications.api.DialogV2.wait({
+    ...trapDialog(disarm ? 410 : 380),
     window:{title:disarm ? "Disarm Trap" : "Investigate Trap"},rejectClose:false,
     content:`<div class="form-group"><label>Actor</label><select name="subject"></select></div>
       ${disarm ? `<div class="form-group"><label>Check type</label><select name="kind">
@@ -234,6 +236,7 @@ async function finishCheck(request,record,job,roll) {
   let outcome;
   if (disarm && valid()) {
     outcome=await foundry.applications.api.DialogV2.wait({
+      ...trapDialog(420),
       window:{title:"Disarm attempt"},content:"<p><strong>"+esc(tile.name || "Trap")+" · "+esc(tile.parent.name)+"</strong></p>"+detail,rejectClose:false,
       buttons:[
         {action:"disarm",label:"Disarm Trap",callback:()=>"disarm"},

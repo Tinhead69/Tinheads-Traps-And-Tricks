@@ -1,3 +1,4 @@
+import { trapDialog } from "./trap-dialog.mjs";
 import { trapCard } from "./trap-cards.mjs";
 import { MOVEMENT_WALL_RESTRICTION, usesMidiQol } from "./trap-settings.mjs";
 import { canPlayFreeJB2a, lightningBoltAnimation, playGlyphWithAutomatedAnimations, publishTrapAnimation, spellTrapAnimation } from "./trap-effects.mjs";
@@ -208,6 +209,7 @@ export function configureSpellTrap(existing = {}, {editing = false} = {}) {
     `<option value="${value}" ${value === initial.shape ? "selected" : ""}>${label}</option>`).join("");
   const methods = [["motionSensor","Motion sensor"], ["pressurePlate","Pressure plate"], ["manual","Manual only"]];
   return foundry.applications.api.DialogV2.wait({
+    ...trapDialog(500),
     window:{title:editing ? "Edit Spell Glyph" : "Choose Trap Spell"}, rejectClose:false,
     content:`<div class="trap-spell-drop" data-spell-drop tabindex="0">
       <img data-spell-icon alt="" width="32" height="32" hidden><span data-spell-name></span>
@@ -225,8 +227,10 @@ export function configureSpellTrap(existing = {}, {editing = false} = {}) {
         <option value="point" ${position === "point" ? "selected" : ""}>Pick a point</option>
       </select>
     </div>
-    <div class="form-group" data-spell-size><label>Size (scene units)</label><input name="size" type="number" min="0.01" step="any" required value="${escape(initial.size)}"></div>
-    <div class="form-group" data-spell-width><label>Line width (scene units)</label><input name="width" type="number" min="0.01" step="any" required value="${escape(initial.width)}"></div>
+    <div class="ta-dimensions">
+      <div class="form-group" data-spell-size><label>Size (scene units)</label><input name="size" type="number" min="0.01" step="any" required value="${escape(initial.size)}"></div>
+      <div class="form-group" data-spell-width><label>Line width (scene units)</label><input name="width" type="number" min="0.01" step="any" required value="${escape(initial.width)}"></div>
+    </div>
     ${editing ? '<div class="form-group" data-spell-position><label><input name="reposition" type="checkbox"> Reposition effect area</label></div>' : ""}
     <p class="hint" data-placement-hint aria-live="polite"></p>
     <div class="form-group"><label for="trap-spell-notes">GM notes</label><textarea id="trap-spell-notes" name="notes" rows="2">${escape(existing.notes)}</textarea></div>`,

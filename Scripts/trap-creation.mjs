@@ -1,3 +1,4 @@
+import { trapDialog } from "./trap-dialog.mjs";
 import { pitSettings, SPIKE_SAVES } from "./trap-cards.mjs";
 import { ACTIVATION_METHODS, MOVEMENT_WALL_RESTRICTION, SAVE_ABILITIES, creationSettings } from "./trap-settings.mjs";
 import { FLOOR_PIT, saveSnapshot } from "./tile-snapshot.mjs";
@@ -230,7 +231,7 @@ const trapTypes = {
   dart: { name: "Dart Wall", behavior: `${ID}.dartWall`, description: "Avoid the dart volley." },
   poisonGas: { name: "Poison Gas", behavior: `${ID}.poisonGas`, description: "Draw the area that triggers the trap. The gas spreads from its center to the specified radius." },
   spell: {name:"Spell Glyph", behavior:`${ID}.spellTrap`, description:"Choose a spell and click Continue. Draw the trigger area first. For a directional spell such as Lightning Bolt, aim the template on the map after drawing the glyph."},
-  slidingWall: {name:"Sliding Wall", behavior:SLIDING_WALL, description:"Draw the trigger, then the barrier. Saves target tokens in the wall’s path and one square either side."},
+  slidingWall: {name:"Sliding Wall", behavior:SLIDING_WALL, description:"Draw the trigger, then the wall. Saves apply within 5 ft of the wall."},
   wallPress: {name:"Wall Press", behavior:`${ID}.wallPress`, description:"Draw the press area. Opposite walls close across its shorter dimension. Save against 2d6 bludgeoning damage."},
   fallingCeiling: {name:"Falling Ceiling", behavior:`${ID}.fallingCeiling`, description:"Draw the ceiling footprint. Creatures inside save against 2d6 bludgeoning damage."},
   swingingBlade: {name:"Swinging Blade", behavior:`${ID}.swingingBlade`, description:"Draw the blade’s sweep. Creatures inside save against 2d6 slashing damage."},
@@ -336,16 +337,19 @@ export function configureTrap() {
   const types = Object.entries(trapTypes).map(([key, trap]) => `<option value="${key}">${trap.name}</option>`).join("");
   const methods = Object.entries(ACTIVATION_METHODS).map(([key,label]) => `<option value="${key}">${label}</option>`).join("");
   return foundry.applications.api.DialogV2.wait({
+    ...trapDialog(520),
     window:{title:"Create Trap"}, rejectClose:false,
-    content:`<div class="form-group"><label>Trap type</label><select name="trapType" required>
+    content:`<div class="ta-create"><div class="form-group"><label>Trap type</label><select name="trapType" required>
       <option value="">Choose a trap…</option>${types}</select></div>
       <fieldset data-trap-settings hidden disabled style="display:none">
         <p data-trap-description></p>
         <p class="hint" data-placement-guide></p>
         <div class="form-group"><label>Activation method</label><select name="activationMethod">${methods}</select></div>
         <div class="form-group"><label>Request saving throw</label><input name="requestSave" type="checkbox" checked></div>
-        <div class="form-group"><label>Ability</label><select name="saveAbility">${abilities}</select></div>
-        <div class="form-group"><label>Save DC</label><input name="saveDC" type="number" value="15" min="1" step="1" required></div>
+        <div class="ta-save-row">
+          <div class="form-group"><label>Ability</label><select name="saveAbility">${abilities}</select></div>
+          <div class="form-group"><label>Save DC</label><input name="saveDC" type="number" value="15" min="1" step="1" required></div>
+        </div>
         <fieldset data-dive hidden>
           <div class="form-group"><label>Reaction on success</label><select name="diveMode"><option value="jump">Standing long jump</option><option value="half">Half walking speed</option><option value="fixed">Fixed distance</option><option value="none">None</option></select></div>
           <div class="form-group"><label>Fixed distance (ft)</label><input name="diveFeet" type="number" min="1" step="1" value="5" required></div>
@@ -364,7 +368,7 @@ export function configureTrap() {
       </fieldset>
       <div class="form-group" data-gas-radius hidden style="display:none">
         <label>Gas radius (scene distance units)</label><input name="gasRadius" type="number" value="10" min="0" step="any" required disabled>
-      </div><p>Choose your settings, then click Draw Trap Area and drag on the map. Escape cancels placement.</p>`,
+      </div></div>`,
     render:(event,dialog) => bindTrapConfiguration(dialog.element),
     buttons:[{action:"create",label:"Draw Trap Area",default:true,callback:(event,button) => {
       const form = button.form;
@@ -394,8 +398,8 @@ export function bindTrapConfiguration(element) {
   const square = distance && units ? "one " + distance + " " + units + " square" : "one grid square";
   const guide = element.querySelector("[data-placement-guide]");
   const normalGuide = snapEnabled()
-    ? "Click where you want " + square + ". For a larger trap, drag from the top-left corner down and right. The opposite corner snaps to the nearest grid intersection. Release to set the size."
-    : "Drag on the map and release to set the trap size." + (canvas.grid.isSquare ? " Turn on Snap to Vertices in the Tiles toolbar to place a single square with one click." : "");
+    ? "Click for " + square + " or drag from the top left. Release to set the size. Escape cancels."
+    : "Drag to set the size. Escape cancels." + (canvas.grid.isSquare ? " Turn on Snap to Vertices in the Tiles toolbar to place a single square with one click." : "");
   const description = element.querySelector('[data-trap-description]');
   const draw = element.querySelector('[data-action="create"]');
   const radiusField = element.querySelector('[data-gas-radius]');
@@ -438,7 +442,8 @@ export function bindTrapConfiguration(element) {
     const usesSave = type.value !== "summoningTrap";
     request.disabled = !usesSave;
     ability.disabled = dc.disabled = !usesSave || !request.checked;
-    for (const input of [request,ability,dc]) input.closest(".form-group").hidden = !usesSave;
+    request.closest(".form-group").hidden = !usesSave;
+    ability.closest(".ta-save-row").hidden = ability.disabled;
     description.textContent = chosen ? trapTypes[type.value].description : "";
     const gas = type.value === "poisonGas";
     radiusField.hidden = radiusInput.disabled = !gas;

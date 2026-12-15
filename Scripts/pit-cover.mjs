@@ -1,3 +1,4 @@
+import { trapDialog } from "./trap-dialog.mjs";
 const ID = "trap-animator";
 const MIN_DROP = 10;
 const escape = text=>String(text).replaceAll("&","&amp;").replaceAll("<","&lt;").replaceAll(">","&gt;");
@@ -33,6 +34,7 @@ export async function confirmFall(scene,level,bounds,destination) {
   const center = {x:bounds.x+bounds.width/2,y:bounds.y+bounds.height/2};
   const preview = fallPreview(scene,level.id,level.elevation.base,center,destination);
   return foundry.applications.api.DialogV2.confirm({
+    ...trapDialog(390),
     window:{title:"Confirm pit drop"},rejectClose:false,
     content:"<p>"+fallSummary(preview)+"</p><p>D&D 5e resolves the fall and damage.</p>"
       + (scene.grid?.size && scene.grid.isSquare ? "<p>Footprint "+bounds.width/scene.grid.size+" × "+bounds.height/scene.grid.size+" squares</p>" : "")

@@ -134,9 +134,51 @@ assert.deepEqual(refs.map(wallSaveState),["Success (15)","Failure (8)","Cancelle
 assert.equal(messages.length,before);
 await announceTrap(tile,null);
 const count=messages.length;
-const midiRefs=await Promise.all(party.map(t=>sendSave(t,tile,"Sliding Wall","dex",13,[],async()=>({saves:new Set([t])}),{wall:true})));
-await new Promise(resolve=>setImmediate(resolve));
-assert.deepEqual(midiRefs.map(wallSaveState),["Success","Success","Success"]);
+const shared=messages.at(-1);
+token.actor.type="character";
+party[2].actor={...token.actor,type:"npc"};
+let workflows=0, proxyRolls=0;
+const midiRefs=await Promise.all(party.map(t=>sendSave(t,tile,"Sliding Wall","dex",13,[],async()=>{workflows++},{wall:true})));
+assert.equal(workflows,0);
+assert.deepEqual(shared.whisper,[]);
+assert.equal(shared.blind,false);
+assert.equal(shared.content.match(/data-wall-roll/g).length,3);
+globalThis.fromUuidSync=uuid=>uuid===tile.uuid?tile:party.find(t=>t.uuid===uuid);
+token.actor.rollSavingThrow=async (config,dialog,message)=>{
+  assert.deepEqual(config,{ability:"dex",target:13});
+  assert.equal(message.create,false);
+  if (dialog.configure===false) proxyRolls++;
+  return [{total:11}];
+};
+const cells=party.map(()=>{
+  const button={addEventListener(event,fn){this[event]=fn}};
+  return {button,querySelector:()=>button};
+});
+globalThis.foundry={utils:{randomID:()=>"test"}};
+game.user=other;
+let submitted;
+other.setFlag=async (ns,key,data)=>{submitted=JSON.parse(data);};
+hooks.renderChatMessageHTML(shared,{querySelector:selector=>cells[Number(selector.match(/\d+/)[0])]});
+assert.equal(cells[2].textContent,"Pending");
+await cells[0].button.click();
+assert.equal(submitted.uuid,token.uuid);
+assert.equal(submitted.total,undefined);
+game.user=player;
+player.setFlag=other.setFlag;
+token.actor.isOwner=true;
+await cells[1].button.click();
+assert.equal(submitted.total,11);
+delete token.actor.isOwner;
+game.user=gm;
+const wallClick=(sender,index,total)=>hooks.updateUser(sender,{flags:{[id]:{wallRoll:JSON.stringify({
+  id:shared.id,uuid:party[index].uuid,total
+})}}},{},sender.id);
+await Promise.all([wallClick(other,0,99),wallClick(other,0,99),wallClick(player,1,16),wallClick(other,2,99)]);
+assert.equal(proxyRolls,1);
+assert.deepEqual(midiRefs.map(wallSaveState),["Failure (11)","Success (16)","Pending"]);
+await wallClick(other,0,42);
+assert.equal(proxyRolls,1);
+await cancelWallSaves(shared);
 assert.equal(messages.length,count);
 
 player.active=true;

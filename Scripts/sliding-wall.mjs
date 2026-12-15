@@ -1,3 +1,4 @@
+import { trapDialog } from "./trap-dialog.mjs";
 import { occupiesBarrier } from "./wall-reaction.mjs";
 import { SAVE_ABILITIES } from "./trap-settings.mjs";
 import { cancelSave, cancelWallSaves, wallSaveState } from "./trap-chat.mjs";
@@ -74,7 +75,7 @@ function movementDetails(scene,c,levels,targets,requests,settings) {
   }).join("");
   const ability=SAVE_ABILITIES[settings.saveAbility] ?? "Dexterity";
   const dc=Number(settings.saveDC)>0 ? Number(settings.saveDC) : 15;
-  return (rows ? "<table><thead><tr><th>Character</th><th>"+ability+" · DC "+dc+"</th></tr></thead><tbody>"+rows+"</tbody></table>"+
+  return (rows ? '<div class="ta-save-results"><table><thead><tr><th>Character</th><th>'+ability+" · DC "+dc+"</th></tr></thead><tbody>"+rows+"</tbody></table></div>"+
     "<p>Only successful saves allow a reaction. Use the chat card to pass. The GM resolves any tokens still blocking the wall.</p>" : "")+
     "<p><strong>In the path</strong> · "+(names(blockers)||"Clear")+"</p>";
 }
@@ -107,6 +108,7 @@ async function movementDialog(scene,c,levels,targets,requests,settings) {
   const preview=wallPreview(scene,levels,c);
   try {
     return await foundry.applications.api.DialogV2.wait({
+      ...trapDialog(480),
       window:{title:"Sliding Wall · Resolve movement"},modal:false,rejectClose:false,
       content:'<div data-wall-results>'+details()+'</div>',
       render:(_event,dialog)=>{

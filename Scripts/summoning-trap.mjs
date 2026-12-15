@@ -1,3 +1,4 @@
+import { trapDialog } from "./trap-dialog.mjs";
 const ID = "trap-animator";
 const STATE = "summonState";
 const jobs = new Map();
@@ -26,6 +27,7 @@ export async function configureSummoningTrap(existing = {}) {
   let index;
   let searchId = 0;
   return foundry.applications.api.DialogV2.wait({
+    ...trapDialog(450),
     window:{title:existing.actorUuid ? "Edit Summoning Trap" : "Choose Summoned Creature"},
     rejectClose:false,
     content:`<div class="trap-spell-drop" data-creature-drop><img data-creature-icon width="32" height="32" alt="" hidden><span data-creature-name></span></div>

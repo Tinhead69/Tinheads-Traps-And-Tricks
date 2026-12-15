@@ -1,3 +1,4 @@
+import { trapDialog } from "./trap-dialog.mjs";
 import { cancelWallSaves, announceTrap, cancelCoverSaves, cancelSave, endAnnouncement } from "./trap-chat.mjs";
 import { removeUnusedSpell } from "./trap-maintenance.mjs";
 import { fallPreview, restoreCover, validateCover } from "./pit-cover.mjs";
@@ -278,6 +279,7 @@ async function editTrap(tile) {
   if (documents.length > 1) {
     const options = [...targets.values()].map((label, index) => `<option value="${index}">${escape(label)}</option>`).join("");
     const selected = await foundry.applications.api.DialogV2.wait({
+      ...trapDialog(380),
       window:{title:"Edit Trap"}, rejectClose:false,
       content:`<div class="form-group"><label for="trap-config">Trap settings</label><select id="trap-config" name="target">${options}</select></div>`,
       buttons:[
@@ -407,6 +409,7 @@ async function manageTrap(tile) {
         : disarmed ? `<p>Disarmed. Use Reset Trap to arm it again.</p>${wallNote}`
         : `<p>Armed.</p>${wallNote}${summonNote}${actorPicker}`;
       const choice = await foundry.applications.api.DialogV2.wait({
+        ...trapDialog(buttons.length>2 ? 500 : 360),
         window:{title:"Manage Trap"}, rejectClose:false, buttons,
         content:trapContent
       });
@@ -460,6 +463,7 @@ async function resetAllTraps() {
   resetting=true;
   try {
     const confirmed=await foundry.applications.api.DialogV2.confirm({
+      ...trapDialog(420),
       window:{title:"Reset All Traps"},defaultYes:false,
       content:`<p>Reset <strong>${entries.length}</strong> ${entries.length===1?"trap":"traps"} on all levels of <strong>${escape(scene.name)}</strong>?</p>
         <p>This rearms disarmed and triggered traps, closes pits, reopens sliding walls and cancels pending requests, gas clouds and queued summons. Creatures already summoned remain.</p>`
@@ -561,6 +565,7 @@ async function disarmOutcome(tile,action,token,epoch=tile.getFlag(ID,"disarmGene
   let config=configs[0];
   if (configs.length>1) {
     const index=await foundry.applications.api.DialogV2.wait({
+      ...trapDialog(410),
       window:{title:"Choose trap to trigger"},rejectClose:false,
       buttons:configs.map((c,i)=>({action:"trap"+i,label:c.settings.spellName || c.behavior?.name || c.type,callback:()=>i}))
     });

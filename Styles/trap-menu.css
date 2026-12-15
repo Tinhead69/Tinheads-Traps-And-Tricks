@@ -88,3 +88,81 @@
   padding: 0;
   place-items: center;
 }
+
+/* Keep the creation form compact without changing other Foundry dialogs. */
+.application .ta-create {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+  container-type: inline-size;
+  overflow-wrap: anywhere;
+}
+.application .ta-create fieldset {
+  min-width: 0;
+  margin: 0;
+  padding: 8px;
+  gap: 6px;
+}
+.application .ta-create [data-dive] {
+  border: 0;
+  border-top: 1px solid var(--color-border-light-primary, #8886);
+  border-radius: 0;
+  padding: 6px 0 0;
+}
+.application .ta-create :is(p, .form-group) { margin: 0; }
+.application .ta-create :is(select, input, .form-group) { min-width: 0; }
+.application .ta-create .ta-save-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 9rem;
+  gap: 12px;
+}
+.application .ta-create .ta-save-row label { flex: 0 0 auto; }
+.application .ta-create [hidden] { display: none !important; }
+@container (max-width: 400px) {
+  .application .ta-create .ta-save-row { grid-template-columns: 1fr; gap: 6px; }
+}
+
+/* Only module dialogs opt into this layout. */
+.application.ta-compact {
+  max-width: calc(100vw - 24px);
+  max-height: calc(100vh - 24px);
+}
+.application.ta-compact .window-content {
+  padding: 12px;
+  overflow-y: auto;
+}
+.ta-compact :is(.dialog-content, .dialog-form) {
+  min-width: 0;
+  gap: 8px;
+  overflow-wrap: anywhere;
+}
+.ta-compact .dialog-content > p { margin: 4px 0; }
+.ta-compact .form-group { min-width: 0; margin: 0; }
+.ta-compact .form-group > label { line-height: 1.3; }
+.ta-compact .dialog-content [hidden] { display: none !important; }
+.ta-compact :is(input, select, textarea) { min-width: 0; max-width: 100%; }
+.ta-compact :is([data-spell-results], [data-creature-results]):empty { display: none; }
+.ta-compact :is([data-spell-results], [data-creature-results]) select { width: 100%; }
+.ta-compact .trap-spell-drop { flex-wrap: wrap; margin: 0; gap: 6px; }
+.ta-compact .trap-spell-drop span { overflow-wrap: anywhere; }
+.ta-compact .ta-dimensions { display: flex; flex-wrap: wrap; gap: 8px; }
+.ta-compact .ta-dimensions .form-group { flex: 1 1 190px; }
+.ta-compact .ta-dimensions label { flex: 1 1 110px; }
+.ta-compact .ta-dimensions input { flex: 0 1 68px; }
+.ta-compact .ta-save-results { max-height: min(16rem, 35vh); overflow-y: auto; }
+.ta-compact .ta-save-results table { margin: 0; width: 100%; table-layout: fixed; }
+.ta-compact .ta-save-results :is(th, td) { padding: 4px 6px; overflow-wrap: anywhere; }
+.ta-compact .dialog-buttons {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 108px), 1fr));
+  gap: 6px;
+}
+.ta-compact .dialog-buttons button {
+  min-width: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  height: auto;
+  min-height: 2rem;
+  line-height: 1.25;
+  padding: 5px;
+}

@@ -1,3 +1,4 @@
+import { trapDialog } from "./trap-dialog.mjs";
 import { sendSave, postDamage } from "./trap-chat.mjs";
 import { pitSettings, pitEffects, SPIKE_SAVES } from "./trap-cards.mjs";
 import { ACTIVATION_METHODS, MOVEMENT_WALL_RESTRICTION, SAVE_ABILITIES, getSaveAbility, registerTrapSettings, requiresGroundContact, usesMidiQol } from "./trap-settings.mjs";
@@ -470,7 +471,7 @@ async function requestSavingThrow(token, dc, name = "Dart Wall", saveAbility = "
   const ability = getSaveAbility(saveAbility);
   const parts = damage ? [damage].flat() : [];
   if (!token.actor?.system.abilities?.[ability]) return;
-  const midi = usesMidiQol() && typeof globalThis.MidiQOL?.completeActivityUse==="function"
+  const midi = !options.wall && usesMidiQol() && typeof globalThis.MidiQOL?.completeActivityUse==="function"
     ? ()=>requestMidiSave(token,name,ability,dc) : null;
   return sendSave(token,tile,name,ability,dc,parts,midi,options);
 }
@@ -823,6 +824,7 @@ registerTrap("prepareCover", async ({tile,tokens,settings}) => {
     await requestSavingThrow(token,getSaveDC(settings.saveDC),"Pit cover",settings.saveAbility,effects.damage,tile);
   }
   return foundry.applications.api.DialogV2.wait({
+    ...trapDialog(390),
     window:{title:"Resolve the pit save"},modal:false,rejectClose:false,
     content:"<p>Resolve the save and move anyone who escaped clear of the cover. Opening it removes support for everyone still on it. The GM can then click Falling to resolve each fall.</p>",
     buttons:[
