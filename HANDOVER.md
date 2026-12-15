@@ -1,19 +1,30 @@
 # Trap Animator · 15 December 2026
 
-## Resume with v0.5.5
+## Resume with v0.5.9
 
-Start from the latest `main` on [GitHub](https://github.com/Tinhead69/Tinheads-Traps-And-Tricks). Check the version in `module.json` and run `node --test tests/*.mjs` with Node 24. All five suites passed on 15 December. They use simulated Foundry documents. The next step is a live GM and player test with a second player observing.
+Pull the latest `main` from [GitHub](https://github.com/Tinhead69/Tinheads-Traps-And-Tricks). The last code commit was [ceb36c4](https://github.com/Tinhead69/Tinheads-Traps-And-Tricks/commit/ceb36c4a381bf7fae84879d17e692a97a598e111). Check `module.json` and run `node --test tests/*.mjs` with Node 24. All seven suites passed on 15 December using simulated Foundry documents.
+
+**Next step** — Test the shared sliding wall card in Foundry v14 with a GM, a character owner and a second player without ownership. Live multiplayer behaviour and the compact dialogs still need verification. Leave the README until the planned documentation pass.
 
 ## Test the sliding wall first
 
-1. Reset any wall left triggered by an earlier blocked activation. In **Edit Trap**, verify the default Dexterity DC 15, change it to 13, save and reopen. Confirm the next request uses 13.
-2. Place one token in the barrier's path, one immediately either side and the triggering character farther down the corridor. Activate the pressure plate. For a manual test, select **All in area**. **No actor** intentionally skips saves.
-3. Check that the three nearby characters receive saves and the distant character does not. Include a token on another floor as a negative test. Resolve with Midi-QOL active, then repeat with it disabled to test the native fallback.
-4. Try closing before all saves are resolved, then while a token still blocks the wall. Neither attempt should repeat the saves. The GM moves tokens clear and clicks **Close wall**. Reset should remove the wall.
+1. Reset any previously triggered wall. Draw the trigger, then drag the barrier from the edge it slides out of. On square grids, toggle **Snap to Vertices** and check both endpoints against the orange preview, including diagonal and reverse drags. With snapping off, check freehand placement.
+2. In **Edit Trap**, change Dexterity DC 15 to 13, save and reopen. Activate the pressure plate and verify DC 13. For manual activation, **All in area** requests saves and **No actor** skips them.
+3. Place tokens across the barrier, immediately either side, a second square back, beyond an endpoint and on another level. Check that the wall targets its path and tokens within 5 ft, measured from the nearest occupied cell centre. Include a large creature. Confirm the GM sees the wall line and live results.
+4. Try **Close wall** before all saves and reactions finish and again with a token blocking the line. Neither attempt should repeat saves. Failed saves give no reaction. The GM must clear remaining blockers before closing. **Keep open** cancels pending decisions. Reset removes the wall and rearms the trap.
 
-## Verify chat on separate clients
+## Verify the shared card on separate clients
 
-Test with the GM in private roll mode. Only GMs see the activation decision. Everyone should see the named trigger announcement or a generic announcement for manual activation. The same public card should update with each save outcome. Owners and GMs receive the save request. Check a damaging trap separately. Everyone should see the damage, and only the active GM should be able to apply ordinary trap damage once.
+- Set the GM to private roll mode. Only GMs should see the activation decision. Everyone should see one public announcement with all eligible saves available together. Each row should update in place. Repeat with Midi-QOL enabled and disabled. Sliding walls deliberately use native D&D 5e saves with chat creation disabled in both cases.
+- Have the owner roll normally and the second player click a different character’s save. The active GM client rolls for non-owners without a roll dialog. NPC rolls remain restricted to owners and GMs. Race two clicks on the same row and verify only one outcome is recorded. Check that reset invalidates late replies.
+- The substitute can request a save without gaining control of the token. On success, the reaction prompt goes to an active owner, preferring the assigned character’s player, or to the GM if none is online. The GM can use **Choose** or **Pass** on the card.
+- Check a damaging trap separately. Ordinary save requests still go to owners and GMs. Everyone should see the damage and only the active GM should be able to apply it once.
+
+## Reactions and compact dialogs
+
+- Standing long jump is the default. Test the optional 5 ft minimum, half walking speed, fixed distance and no reaction. On a square grid, verify highlighted destinations exclude occupied squares, existing wall collisions and the closing barrier. Staying put should preserve the reaction. Moving in combat should spend it until the token’s next turn.
+- Check both D&D 5e world settings (`legacy` for 2014 and `modern` for 2024) and mixed-edition items. Test Second-Story Work, active Jump and Step of the Wind effects, and equipped, attuned Boots of Striding and Springing. Players must confirm remaining movement and once-per-turn availability for the 2024 longer jump. External uses may not be tracked.
+- Check long names, search results, tool choices, spell dimensions and button wrapping on a small screen. With a large party the results table should scroll. Shared sizing lives in `Scripts/trap-dialog.mjs` and `Styles/trap-menu.css`. For wall issues start with `Scripts/trap-chat.mjs`, `Scripts/sliding-wall.mjs` and `Scripts/wall-reaction.mjs`.
 
 ## Lower-floor pits
 
