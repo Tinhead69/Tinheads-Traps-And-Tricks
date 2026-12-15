@@ -65,3 +65,60 @@ scene.tokens=[tokens[3]];
 assert.equal(await closeSlidingWall(context,assert.fail),"Closed");
 assert.equal(created,2);
 console.log("Sliding wall saves, token sizes, floor filtering, obstruction retries and cancellation passed");
+
+// Open with all saves outstanding. Resolve out of order without reopening.
+scene.tokens=tokens;
+blocker.y=200;
+created=0;
+const listeners=new Map(),panel={};
+Hooks.on=(k,fn)=>{listeners.set(k,fn);return fn};
+Hooks.off=(k,fn)=>{assert.equal(listeners.get(k),fn);listeners.delete(k)};
+const sent=[];
+let line;
+globalThis.PIXI={Graphics:class {
+  clear(){return this}
+  lineStyle(width){this.width=width;return this}
+  moveTo(x,y){this.path=[x,y];return this}
+  lineTo(x,y){this.path.push(x,y)}
+  destroy(){this.destroyed=true}
+}};
+globalThis.canvas={scene,ready:true,level:{id:"up"},stage:{scale:{x:1},sortChildren(){},addChild(g){line=g;g.parent=this}}};
+foundry.applications.api.DialogV2.wait=async options=>{
+  options.render(null,{element:{querySelector:()=>panel}});
+  assert.deepEqual(line.path,c);
+  assert.equal(line.eventMode,"none");
+  canvas.stage.scale.x=2;
+  listeners.get("canvasPan")();
+  assert.equal(line.width,1.5);
+  canvas.level.id="down";
+  listeners.get("canvasReady")();
+  assert(line.destroyed);
+  canvas.level.id="up";
+  listeners.get("canvasReady")();
+  assert.deepEqual(line.path,c);
+  assert.equal(panel.innerHTML.match(/Pending/g).length,4);
+  assert.match(panel.innerHTML,/Dexterity · DC 13/);
+  for (const i of [2,0,3,1]) {
+    sent[i].result=i===2?"Failure (8)":"Success (17)";
+    listeners.get("updateChatMessage")(sent[i]);
+    if (i===2) assert.equal(panel.innerHTML.match(/Pending/g).length,3);
+  }
+  assert.match(panel.innerHTML,/South<\/td><td><strong>Failure \(8\)/);
+  assert.equal(panel.innerHTML.match(/Success/g).length,3);
+  blocker.y=250;
+  listeners.get("updateToken")({parent:scene});
+  assert.match(panel.innerHTML,/Clear/);
+  return true;
+};
+context.action.data.saveDC=13;
+assert.equal(await closeSlidingWall(context,async t=>{
+  const m={id:t.name,getFlag:(_,key)=>key==="saveOutcome"?m.result:!m.result};
+  sent.push(m);
+  game.messages.set(m.id,m);
+  await Promise.resolve();
+  assert.equal(sent.length,4);
+  return m;
+}),"Closed");
+assert.equal(listeners.size,0);
+assert(line.destroyed);
+assert.equal(created,1);

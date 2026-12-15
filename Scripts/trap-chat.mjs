@@ -34,7 +34,7 @@ export function endAnnouncement(tileUuid) { active.delete(tileUuid); }
 export async function cancelSave(request) {
   const data = request.getFlag(ID,"saveRequest");
   if (!data || !request.getFlag(ID,"saveToken") || !gm() || !request.author?.isGM) return;
-  await request.update({[`flags.${ID}.saveToken`]:null,content:privateCard(data,"Cancelled")});
+  await request.update({[`flags.${ID}.saveToken`]:null,[`flags.${ID}.saveOutcome`]:"Cancelled",content:privateCard(data,"Cancelled")});
   await showResult(data,request.id,"Cancelled");
 }
 
@@ -79,7 +79,7 @@ export function midiOutcome(workflow,token) {
   return null;
 }
 
-export async function sendSave(token,tile,title,ability,dc,damage,midi) {
+export async function sendSave(token,tile,title,ability,dc,damage,midi,{background=false}={}) {
   if (!gm()) return;
   let notice = active.get(tile?.uuid);
   if (!notice) {
@@ -97,6 +97,17 @@ export async function sendSave(token,tile,title,ability,dc,damage,midi) {
   if (!request) return;
   await showResult(data,request.id,"Awaiting roll");
   if (!midi) return request;
+  const workflow=resolveMidiRequest(request,token,data,midi);
+  if (background) {
+    void workflow.catch(error=>{
+      console.error("Trap Animator | Wall save failed",error);
+      ui.notifications.error("Check the sliding wall save for "+token.name);
+    });
+  } else await workflow;
+  return request;
+}
+
+async function resolveMidiRequest(request,token,data,midi) {
   let success = null;
   try { success = midiOutcome(await midi(),token); }
   catch (error) { console.warn("Trap Animator | Midi-QOL save unavailable",error); }
@@ -136,7 +147,7 @@ async function resolveRequest(message,success,total,rollMessage) {
         || rollMessage.system?.ability!==data.ability) return;
     }
     const result = (success ? "Success" : "Failure")+(Number.isFinite(total) ? " ("+total+")" : "");
-    await message.update({[`flags.${ID}.saveToken`]:null,content:privateCard(data,result)});
+    await message.update({[`flags.${ID}.saveToken`]:null,[`flags.${ID}.saveOutcome`]:result,content:privateCard(data,result)});
     await showResult(data,message.id,result);
     if (!success && data.damage.length) await postDamage(token,data.damage);
   } finally { working.delete(message.id); }

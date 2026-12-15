@@ -1,3 +1,4 @@
+import { SAVE_ABILITIES } from "./trap-settings.mjs";
 import { cancelSave } from "./trap-chat.mjs";
 
 const ID = "trap-animator";
@@ -75,6 +76,84 @@ function names(tokens) {
   return tokens.map(t=>String(t.name).replaceAll("&","&amp;").replaceAll("<","&lt;").replaceAll(">","&gt;")).join(", ");
 }
 
+function movementDetails(scene,c,levels,targets,requests,settings) {
+  const blockers=wallTargets(scene,c,levels).filter(r=>r.inPath).map(r=>r.token);
+  const rows=targets.map((token,i)=>{
+    const request=requests[i];
+    const current=request && game.messages.get(request.id);
+    const result=current?.getFlag(ID,"saveOutcome");
+    const status=typeof result==="string" ? result : !request ? "Unavailable" :
+      !current ? "Removed" : current.getFlag(ID,"saveToken") ? "Pending" : "Resolved";
+    return "<tr><td>"+names([token])+"</td><td><strong>"+names([{name:status}])+"</strong></td></tr>";
+  }).join("");
+  const ability=SAVE_ABILITIES[settings.saveAbility] ?? "Dexterity";
+  const dc=Number(settings.saveDC)>0 ? Number(settings.saveDC) : 15;
+  return (rows ? "<table><thead><tr><th>Character</th><th>"+ability+" · DC "+dc+"</th></tr></thead><tbody>"+rows+"</tbody></table>"+
+    "<p>Move successful divers to their chosen side. Clear the wall’s path before closing it.</p>" : "")+
+    "<p><strong>In the path</strong> · "+(names(blockers)||"Clear")+"</p>";
+}
+
+function wallPreview(scene,levels,[x1,y1,x2,y2]) {
+  let line;
+  function clear() {
+    if (line && !line.destroyed) line.destroy();
+    line=null;
+  }
+  function draw() {
+    if (!game.users.activeGM?.isSelf || !canvas.ready || canvas.scene!==scene
+      || (levels.length && !levels.includes(canvas.level?.id))) return clear();
+    if (!line || line.destroyed || line.parent!==canvas.stage) {
+      clear();
+      line=new PIXI.Graphics();
+      line.eventMode="none";
+      line.zIndex=Number.MAX_SAFE_INTEGER;
+      canvas.stage.addChild(line);
+      canvas.stage.sortChildren();
+    }
+    line.clear().lineStyle(3/(canvas.stage.scale.x || 1),0xffaa33,1).moveTo(x1,y1).lineTo(x2,y2);
+  }
+  return {draw,clear};
+}
+
+async function movementDialog(scene,c,levels,targets,requests,settings) {
+  const details=()=>movementDetails(scene,c,levels,targets,requests,settings);
+  const listeners=[];
+  const preview=wallPreview(scene,levels,c);
+  try {
+    return await foundry.applications.api.DialogV2.wait({
+      window:{title:"Sliding Wall · Resolve movement"},modal:false,rejectClose:false,
+      content:'<div data-wall-results>'+details()+'</div>',
+      render:(_event,dialog)=>{
+        const refresh=()=>{
+          const panel=dialog.element?.querySelector("[data-wall-results]");
+          if (panel) panel.innerHTML=details();
+        };
+        if (!listeners.length) {
+          const watch=(hook,fn)=>listeners.push([hook,Hooks.on(hook,fn)]);
+          watch("canvasPan",preview.draw);
+          watch("canvasReady",preview.draw);
+          watch("canvasTearDown",preview.clear);
+          for (const hook of ["updateChatMessage","deleteChatMessage"]) watch(hook,message=>{
+            if (requests.some(r=>r?.id===message.id)) refresh();
+          });
+          for (const hook of ["updateToken","createToken","deleteToken"]) watch(hook,token=>{
+            if (token.parent===scene) refresh();
+          });
+        }
+        preview.draw();
+        refresh();
+      },
+      buttons:[
+        {action:"closeWall",label:"Close wall",callback:()=>true},
+        {action:"cancel",label:"Keep open",callback:()=>false}
+      ]
+    });
+  } finally {
+    preview.clear();
+    for (const [hook,id] of listeners) Hooks.off(hook,id);
+  }
+}
+
 export async function closeSlidingWall({tile,action,noActor},requestSave) {
   if (!game.users.activeGM?.isSelf || slidingWallIsClosed(tile)) return "Already closed";
   const c = parseBarrier(action.data.barrier);
@@ -84,32 +163,27 @@ export async function closeSlidingWall({tile,action,noActor},requestSave) {
   const eligible = wallTargets(scene,c,levels);
   const targets = !noActor && action.data.requestSave!==false && game.system.id==="dnd5e"
     ? eligible.filter(r=>r.token.actor).map(r=>r.token) : [];
-  const requests = [];
-  for (const token of targets) {
-    const request = await requestSave(token,action.data,tile);
-    if (request) requests.push(request);
-  }
+  const requests = await Promise.all(targets.map(async token=>{
+    try { return await requestSave(token,action.data,tile); }
+    catch (error) {
+      console.error("Trap Animator | Could not request wall save",error);
+      ui.notifications.warn("Resolve the save manually for "+token.name);
+      return null;
+    }
+  }));
 
   // Save requests can be asynchronous chat cards. Keep the map usable while
   // the GM resolves movement, then check live positions before creating a wall.
   while (true) {
     const blockers = wallTargets(scene,c,levels).filter(r=>r.inPath).map(r=>r.token);
     if (!targets.length && !blockers.length) break;
-    const proceed = await foundry.applications.api.DialogV2.wait({
-      window:{title:"Sliding Wall · Resolve movement"},modal:false,rejectClose:false,
-      content:(targets.length ? "<p><strong>Saving throws</strong> · "+names(targets)+"</p><p>Resolve the saves in chat. Move successful divers to their chosen side. Anyone in the wall’s path must be moved clear.</p>" : "")
-        +(blockers.length ? "<p><strong>In the path</strong> · "+names(blockers)+"</p>" : ""),
-      buttons:[
-        {action:"closeWall",label:"Close wall",callback:()=>true},
-        {action:"cancel",label:"Keep open",callback:()=>false}
-      ]
-    });
+    const proceed = await movementDialog(scene,c,levels,targets,requests,action.data);
     if (!proceed) {
-      for (const m of requests) if (game.messages.has(m.id)) await cancelSave(m);
+      for (const m of requests) if (m && game.messages.has(m.id)) await cancelSave(m);
       return "Kept open by GM · Reset Trap to rearm";
     }
     if (!game.users.activeGM?.isSelf || scene.tiles.get(tile.id)!==tile || slidingWallIsClosed(tile)) return "Cancelled";
-    if (requests.some(m=>game.messages.has(m.id) && m.getFlag(ID,"saveToken"))) {
+    if (requests.some(m=>m && game.messages.has(m.id) && m.getFlag(ID,"saveToken"))) {
       ui.notifications.warn("Resolve the remaining saves in chat before closing the wall.");
       continue;
     }

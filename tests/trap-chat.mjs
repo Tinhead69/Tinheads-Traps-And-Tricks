@@ -101,3 +101,14 @@ game.user=player;
 assert.equal(hooks["dnd5e.preApplyDamage"](null,0,{}, {originatingMessage:{getFlag:()=>true}}),false);
 assert.equal(hooks["dnd5e.preApplyDamage"](null,0,{}, {originatingMessage:{getFlag:()=>false}}),undefined);
 console.log("Public notices, owner saves, Midi-QOL results, cancellation and GM-only damage passed");
+
+// Wall requests must be available to the GM before Midi-QOL completes.
+game.user=gm;
+let finishMidi;
+const deferred=new Promise(resolve=>{finishMidi=resolve});
+const wallRequest=await sendSave(token,tile,"Sliding Wall","dex",13,[],()=>deferred,{background:true});
+assert.equal(wallRequest.getFlag(id,"saveToken"),token.uuid);
+finishMidi({saves:new Set([token])});
+await new Promise(resolve=>setImmediate(resolve));
+assert.equal(wallRequest.getFlag(id,"saveOutcome"),"Success");
+assert.equal(wallRequest.getFlag(id,"saveToken"),null);

@@ -463,13 +463,13 @@ function getSaveDC(value) {
   return Number.isSafeInteger(dc) && dc > 0 ? dc : DEFAULT_SAVE_DC;
 }
 
-async function requestSavingThrow(token, dc, name = "Dart Wall", saveAbility = "dex", damage = null, tile = null) {
+async function requestSavingThrow(token, dc, name = "Dart Wall", saveAbility = "dex", damage = null, tile = null, options = {}) {
   const ability = getSaveAbility(saveAbility);
   const parts = damage ? [damage].flat() : [];
   if (!token.actor?.system.abilities?.[ability]) return;
   const midi = usesMidiQol() && typeof globalThis.MidiQOL?.completeActivityUse==="function"
     ? ()=>requestMidiSave(token,name,ability,dc) : null;
-  return sendSave(token,tile,name,ability,dc,parts,midi);
+  return sendSave(token,tile,name,ability,dc,parts,midi,options);
 }
 
 // Midi-QOL handles saves and owner prompts. Leave damage out of the activity
@@ -799,7 +799,7 @@ registerTrap("poisonGas", async ({tile, action, noActor}) => {
 registerTrap("dart", triggerDartWall);
 registerTrap("spell", postSpellTrap);
 registerTrap("slidingWall", context=>closeSlidingWall(context,(token,settings,tile)=>
-  requestSavingThrow(token,getSaveDC(settings.saveDC),"Sliding Wall",settings.saveAbility ?? "dex",null,tile)));
+  requestSavingThrow(token,getSaveDC(settings.saveDC),"Sliding Wall",settings.saveAbility ?? "dex",null,tile,{background:true})));
 registerTrap("summoningTrap", triggerSummoningTrap);
 for (const [type,info] of Object.entries(areaTraps)) registerTrap(type, async ({tile,behavior,action,noActor}) => {
   const region = behavior.region;
