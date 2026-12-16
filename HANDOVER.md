@@ -1,6 +1,12 @@
 # Trap Animator · 15 December 2026
 
-## Resume with v0.5.9
+## Resume with v0.5.11 · 16 December 2026
+
+All seven automated suites passed. Verify the public reaction text in Foundry. A completed move should say that the character dives out of the way of the moving wall. A failed save should say that the character was unable to react to the closing wall. Staying in place after a successful save should display neither sentence.
+
+Lo-Kang completed a dive but the card reported a blocked move. Recheck successful and prevented dives using Foundry v14 movement completion. A successful move should spend the reaction once. Each wall save should produce a public native D&D 5e roll card and update the shared trap summary. Check owner and proxy rolls, including private GM roll mode and Midi-QOL on and off.
+
+## Previous checkpoint · v0.5.9
 
 Pull the latest `main` from [GitHub](https://github.com/Tinhead69/Tinheads-Traps-And-Tricks). The last code commit was [ceb36c4](https://github.com/Tinhead69/Tinheads-Traps-And-Tricks/commit/ceb36c4a381bf7fae84879d17e692a97a598e111). Check `module.json` and run `node --test tests/*.mjs` with Node 24. All seven suites passed on 15 December using simulated Foundry documents.
 
@@ -15,9 +21,9 @@ Pull the latest `main` from [GitHub](https://github.com/Tinhead69/Tinheads-Traps
 
 ## Verify the shared card on separate clients
 
-- Set the GM to private roll mode. Only GMs should see the activation decision. Everyone should see one public announcement with all eligible saves available together. Each row should update in place. Repeat with Midi-QOL enabled and disabled. Sliding walls deliberately use native D&D 5e saves with chat creation disabled in both cases.
+- Set the GM to private roll mode. Only GMs should see the activation decision. Everyone should see one public announcement with all eligible saves available together. Each row should update in place alongside its native roll card.
 - Have the owner roll normally and the second player click a different character’s save. The active GM client rolls for non-owners without a roll dialog. NPC rolls remain restricted to owners and GMs. Race two clicks on the same row and verify only one outcome is recorded. Check that reset invalidates late replies.
-- The substitute can request a save without gaining control of the token. On success, the reaction prompt goes to an active owner, preferring the assigned character’s player, or to the GM if none is online. The GM can use **Choose** or **Pass** on the card.
+- The substitute can request a save without gaining control of the token. Click the d20 and check the native roll card. Eligible characters get reaction choices on the shared card. Verify that the assigned owner and active GM can choose **Use reaction** or **Stay here**, while observers see disabled buttons. Escape should cancel square selection and keep the decision pending. The GM's wall closure dialog remains separate.
 - Check a damaging trap separately. Ordinary save requests still go to owners and GMs. Everyone should see the damage and only the active GM should be able to apply it once.
 
 ## Reactions and compact dialogs

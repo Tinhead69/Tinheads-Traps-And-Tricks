@@ -121,6 +121,8 @@ globalThis.fromUuid=async uuid=>uuid===tile.uuid?tile:party.find(t=>t.uuid===uui
 const refs=await Promise.all(party.map(t=>sendSave(t,tile,"Sliding Wall","dex",13,[],null,{wall:true})));
 assert.equal(messages.length,before);
 assert.equal(grouped.content.match(/data-wall-roll/g).length,3);
+assert.equal(grouped.content.match(/fa-dice-d20/g).length,3);
+assert.match(grouped.content,/aria-label="Roll Dexterity Save for Second"/);
 const reply=(t,total,author=player)=>hooks.createChatMessage({...roll,author,rolls:[{total}],
   speaker:{...roll.speaker,token:t.id},getFlag:(_,key)=>key==="wallReply"?{id:grouped.id,token:t.uuid}:null});
 await reply(token,17,other);
@@ -146,9 +148,22 @@ assert.equal(shared.content.match(/data-wall-roll/g).length,3);
 globalThis.fromUuidSync=uuid=>uuid===tile.uuid?tile:party.find(t=>t.uuid===uuid);
 token.actor.rollSavingThrow=async (config,dialog,message)=>{
   assert.deepEqual(config,{ability:"dex",target:13});
-  assert.equal(message.create,false);
+  assert.equal(message.create,true);
+  assert.equal(message.rollMode,"public");
+  const target=party.find(t=>t.id===message.data.speaker.token);
+  assert.deepEqual(message.data.flags[id].wallReply,{id:shared.id,token:target.uuid});
   if (dialog.configure===false) proxyRolls++;
-  return [{total:11}];
+  const total=dialog.configure===false ? 11 : 16;
+  const author=game.user;
+  const native=await CONFIG.ChatMessage.documentClass.create({...message.data,rolls:[{total}],type:"save",system:{ability:config.ability}});
+  native.author=author;
+  assert.deepEqual(native.whisper,[]);
+  const html={style:{}};
+  hooks.renderChatMessageHTML(native,html);
+  assert.notEqual(html.style.display,"none");
+  game.user=gm;
+  try { await hooks.createChatMessage(native); } finally { game.user=author; }
+  return native.rolls;
 };
 const cells=party.map(()=>{
   const button={addEventListener(event,fn){this[event]=fn}};
@@ -167,7 +182,8 @@ game.user=player;
 player.setFlag=other.setFlag;
 token.actor.isOwner=true;
 await cells[1].button.click();
-assert.equal(submitted.total,11);
+assert.equal(submitted.uuid,token.uuid);
+assert.equal(wallSaveState(midiRefs[1]),"Success (16)");
 delete token.actor.isOwner;
 game.user=gm;
 const wallClick=(sender,index,total)=>hooks.updateUser(sender,{flags:{[id]:{wallRoll:JSON.stringify({
@@ -179,7 +195,7 @@ assert.deepEqual(midiRefs.map(wallSaveState),["Failure (11)","Success (16)","Pen
 await wallClick(other,0,42);
 assert.equal(proxyRolls,1);
 await cancelWallSaves(shared);
-assert.equal(messages.length,count);
+assert.equal(messages.length,count+2);
 
 player.active=true;
 token.actor.system={abilities:{str:{value:14}},attributes:{movement:{walk:30}}};
@@ -191,8 +207,45 @@ const dives=await Promise.all(party.slice(0,2).map(t=>sendSave(t,tile,"Sliding W
 for (const [i,t] of party.slice(0,2).entries()) await hooks.createChatMessage({...roll,author:player,rolls:[{total:i?8:17}],
   speaker:{...roll.speaker,token:t.id},getFlag:(_,key)=>key==="wallReply"?{id:card.id,token:t.uuid}:null});
 assert.deepEqual(dives.map(wallSaveState),["Success (17) · Pending reaction (7 ft)","Failure (8)"]);
+assert.match(card.content,/Failure \(8\)/);
+assert.match(card.content,/Second was unable to react to the closing wall\./);
+assert.equal(card.content.match(/was unable to react/g).length,1);
 const pass=user=>hooks.updateUser(user,{flags:{[id]:{wallDecision:{id:card.id,uuid:token.uuid,point:null}}}},{},user.id);
 await pass(other);
 assert.match(wallSaveState(dives[0]),/Pending/);
+assert.match(card.content,/data-dive-row="0"/);
+assert.doesNotMatch(card.content,/data-dive-row="1"/);
+assert.match(card.content,/Use reaction.*7 ft/);
+assert.match(card.content,/Stay here/);
+const stay={disabled:true,dataset:{diveFeet:"0"},addEventListener(k,cb){this[k]=cb}};
+const panel={querySelectorAll:()=>[stay]};
+const view={querySelector:()=>panel};
+game.user=other;
+game.users.activeGM.isSelf=false;
+hooks.renderChatMessageHTML(card,view);
+assert.equal(stay.disabled,true);
+game.user=player;
+hooks.renderChatMessageHTML(card,view);
+assert.equal(stay.disabled,false);
+const decisions=[];
+player.unsetFlag=async()=>{};
+player.setFlag=async(ns,key,data)=>decisions.push(data);
+await stay.click();
+assert.deepEqual(decisions,[{id:card.id,uuid:token.uuid,point:null}]);
+game.user=gm;
+game.users.activeGM.isSelf=true;
 await pass(player);
+assert.doesNotMatch(card.content,/data-dive-row/);
 assert.equal(wallSaveState(dives[0]),"Success (17) · Stayed");
+assert.doesNotMatch(card.content,/dives out of the way/);
+await announceTrap(tile,null);
+const movedCard=messages.at(-1);
+await sendSave(token,tile,"Sliding Wall","dex",13,[],null,{wall:true});
+const movedRow=movedCard.getFlag(id,"wallSaves").rows[0];
+movedRow.name="Lo-Kang";
+movedRow.result="Success (22)";
+movedRow.reaction={status:"Moved"};
+await sendSave(party[1],tile,"Sliding Wall","dex",13,[],null,{wall:true});
+assert.match(movedCard.content,/Success \(22\)/);
+assert.match(movedCard.content,/Lo-Kang dives out of the way of the moving wall\./);
+assert.doesNotMatch(movedCard.content,/· Moved/);

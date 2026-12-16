@@ -5,7 +5,14 @@ const scene={id:"scene",grid,tokens:[]};
 const actor={items:[],statuses:new Set(),system:{abilities:{str:{value:12},dex:{value:18}},attributes:{movement:{walk:30}}}};
 const token={id:"t",actor,x:100,y:100,parent:scene,getCenterPoint(){return {x:this.x+50,y:this.y+50}},
   getSize:()=>({width:100,height:100}),object:{checkCollision:()=>false},getFlag(){return this.spent},
-  async update(data){this.spent=data["flags.trap-animator.reactionTurn"];Object.assign(this,data)}};
+  async setFlag(ns,key,value){assert.equal(key,"reactionTurn");this.spent=value},
+  async move(data){
+    this.object.movementAnimationPromise=new Promise(resolve=>setImmediate(()=>{
+      Object.assign(this,data);
+      resolve();
+    }));
+    return true;
+  }};
 scene.tokens.push(token);
 globalThis.canvas={scene,dimensions:{sceneRect:{x:0,y:0,width:500,height:500}}};
 const combat={id:"c",scene,started:true,round:1,turn:0,turns:[{tokenId:"other"},{tokenId:"t"}]};
@@ -53,6 +60,11 @@ assert.equal(offerDive(token,dive).status,"Reaction unavailable");
 actor.statuses.clear();
 const offer=offerDive(token,dive);
 assert.equal(await resolveDive(token,dive,offer,null),"Stayed");
+const move=token.move;
+token.move=async()=>false;
+assert.equal(await resolveDive(token,dive,offer,p),"Move blocked");
+assert.equal(token.spent,undefined);
+token.move=move;
 assert.equal(await resolveDive(token,dive,offer,p),"Moved");
 assert.equal(token.y,200);
 assert.equal(offerDive(token,dive).status,"Reaction unavailable");

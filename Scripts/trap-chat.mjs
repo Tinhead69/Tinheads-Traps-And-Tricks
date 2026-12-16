@@ -1,4 +1,3 @@
-import { trapDialog } from "./trap-dialog.mjs";
 import { offerDive, chooseLanding, resolveDive } from "./wall-reaction.mjs";
 import { trapCard } from "./trap-cards.mjs";
 import { SAVE_ABILITIES } from "./trap-settings.mjs";
@@ -66,11 +65,18 @@ async function showResult(data,id,result) {
   try { await next; } finally { if (queues.get(key)===next) queues.delete(key); }
 }
 
+function saveButton(name,ability,index) {
+  const label = "Roll "+SAVE_ABILITIES[ability]+" Save for "+escape(name).replaceAll('"',"&quot;");
+  const attr = index===undefined ? "data-trap-save-roll" : 'data-wall-roll="'+index+'"';
+  return '<button type="button" class="trap-save-die" '+attr+' title="'+label+'" aria-label="'+label+'">'
+    +'<i class="fa-solid fa-dice-d20" aria-hidden="true"></i></button>';
+}
+
 function privateCard(data,result) {
   const label = SAVE_ABILITIES[data.ability];
   const body = "<p>"+escape(data.name)+" · DC "+data.dc+" "+label+" save</p>";
   return trapCard(data.title,body+(result ? "<p><strong>"+escape(result)+"</strong></p>" : ""),
-    result ? "" : '<button type="button" data-trap-save-roll>Roll '+label+' Save</button>');
+    result ? "" : saveButton(data.name,data.ability));
 }
 
 export function midiOutcome(workflow,token) {
@@ -212,13 +218,6 @@ function gmButton(html,label,action) {
 }
 
 Hooks.on("renderChatMessageHTML",(message,html)=>{
-  // Keep the native roll document for dice integrations and validation.
-  // Its result is displayed in the shared wall card.
-  const reply=message.getFlag(ID,"wallReply");
-  if (reply && game.messages.get(reply.id)?.getFlag(ID,"wallSaves")?.rows.some(r=>r.token===reply.token)) {
-    html.style.display="none";
-    return;
-  }
   if (message.getFlag(ID,"pitFall") && !game.user.isGM) {
     for (const el of html.querySelectorAll("damage-application")) el.remove();
   }
@@ -251,7 +250,7 @@ Hooks.on("renderChatMessageHTML",(message,html)=>{
 // Scope the native D&D tray restriction to falls through open pit covers.
 Hooks.on("preCreateChatMessage",message=>{
   const flags = message.flags?.[ID];
-  if (flags?.notice || flags?.trapDamage) {
+  if (flags?.notice || flags?.trapDamage || flags?.wallReply) {
     message.applyMode("public");
     return;
   }
@@ -277,9 +276,9 @@ function updateWall(card,change) {
     if (!state) return;
     const heading=card.getFlag(ID,"notice")?.title ?? "Sliding Wall";
     const rows=state.rows.map((r,i)=>{
-      const action=r.result ? escape(wallLabel(r)) : r.midi ? "Awaiting Midi-QOL" :
-        '<button type="button" data-wall-roll="'+i+'">Roll save</button>';
-      return '<tr><td>'+escape(r.name)+'</td><td data-wall-row="'+i+'">'+action+'</td></tr>';
+      const action=r.result ? escape(r.reaction?.status==="Moved" ? r.result : wallLabel(r)) : r.midi ? "Awaiting Midi-QOL" :
+        saveButton(r.name,state.ability,i);
+      return '<tr><td>'+escape(r.name)+'</td><td data-wall-row="'+i+'">'+action+'</td></tr>'+reactionRow(r,i);
     }).join("");
     const body="<p>Sliding Wall · DC "+state.dc+" "+SAVE_ABILITIES[state.ability]+" save</p><table class=\"trap-wall-saves\"><tbody>"+rows+"</tbody></table>";
     await card.update({content:trapCard(heading,body),whisper:[],blind:false,
@@ -342,31 +341,29 @@ async function receiveWallRoll(message,{id,token:uuid}) {
   await setWallResult(card,uuid,(total>=state.dc?"Success":"Failure")+" ("+total+")");
 }
 
-// A single public notice owns the rows. Native saves return rolls without
-// creating chat documents. Only the GM can roll on behalf of a non-owner.
-async function rollWallSave(actor,state,interactive) {
-  const rolls=await actor.rollSavingThrow({ability:state.ability,target:state.dc},
-    interactive ? {} : {configure:false},{create:false,rollMode:"public"});
-  return rolls?.[0]?.total;
+// receiveWallRoll validates the native card for both owners and GM proxy rolls.
+async function rollWallSave(token,card,state,interactive) {
+  return token.actor.rollSavingThrow({ability:state.ability,target:state.dc},
+    interactive ? {} : {configure:false},{create:true,rollMode:"public",data:{
+      speaker:chat().getSpeaker({actor:token.actor,token,scene:token.parent}),
+      flags:{[ID]:{wallReply:{id:card.id,token:token.uuid}}}
+    }});
 }
 
 const rolling=new Set();
-async function receiveWallRequest(sender,{id,uuid,total}) {
+async function receiveWallRequest(sender,{id,uuid}) {
   const card=game.messages.get(id), state=card?.getFlag(ID,"wallSaves");
   const row=state?.rows.find(r=>r.token===uuid);
   if (!gm() || !card?.author?.isGM || !row || row.result || row.midi) return;
   const token=fromUuidSync(row.token), tile=fromUuidSync(state.tile);
   const valid=()=>tile && (tile.getFlag(ID,"disarmGeneration") ?? 0)===state.epoch;
   if (!valid() || !token?.actor) return;
-  const owner=sender.isGM || token.actor.testUserPermission(sender,"OWNER");
-  if (!owner && !(row.character && token.actor.type==="character")) return;
+  if (!row.character || token.actor.type!=="character" || sender.isGM || token.actor.testUserPermission(sender,"OWNER")) return;
   const key=id+"."+uuid;
   if (rolling.has(key)) return;
   rolling.add(key);
   try {
-    if (!owner) total=await rollWallSave(token.actor,state,false);
-    if (!valid() || !Number.isFinite(total)) return;
-    await setWallResult(card,uuid,(total>=state.dc?"Success":"Failure")+" ("+total+")");
+    await rollWallSave(token,card,state,false);
   } finally { rolling.delete(key); }
 }
 
@@ -390,8 +387,8 @@ function bindWallButtons(card,html) {
         try {
           const request={id:card.id,uuid:row.token};
           if (token?.actor?.isOwner || game.user.isGM) {
-            request.total=await rollWallSave(token.actor,state,true);
-            if (!Number.isFinite(request.total)) return;
+            await rollWallSave(token,card,state,true);
+            return;
           }
           if (gm()) await receiveWallRequest(game.user,request);
           else await game.user.setFlag(ID,"wallRoll",JSON.stringify({...request,nonce:foundry.utils.randomID()}));
@@ -458,58 +455,52 @@ function replyDive(card,row,point) {
   return game.user.unsetFlag(ID,"wallDecision").then(()=>game.user.setFlag(ID,"wallDecision",data));
 }
 
-let prompts=Promise.resolve();
-const prompted=new WeakMap();
-function promptDive(card,row) {
-  const key=card.id+row.token;
-  if (working.has(key)) return;
-  working.add(key);
-  prompts=prompts.then(async()=>{
-    const state=()=>card.getFlag(ID,"wallSaves");
-    const pending=()=>game.messages.has(card.id) && state()?.rows.find(r=>r.token===row.token)?.reaction?.status==="Pending";
-    if (!pending()) return;
-    const {feet,normal,rules}=row.reaction;
-    const boost=normal<feet;
-    const buttons=[{action:"move",label:boost?"Use 10 ft and reaction":"Use reaction",callback:()=>feet}];
-    if (boost && normal>0) buttons.push({action:"normal",label:"Ordinary jump ("+normal+" ft)",callback:()=>normal});
-    buttons.push({action:"stay",label:"Stay here",callback:()=>false});
-    const move=await foundry.applications.api.DialogV2.wait({
-      ...trapDialog(boost ? 480 : 360),
-      window:{title:"Sliding Wall · "+row.name},rejectClose:false,modal:false,
-      content:"<p>You may use a reaction to move up to <strong>"+feet+" feet</strong>.</p><p>D&D "+rules+" · Choose a highlighted landing position after accepting.</p>"+
-        (boost?"<p>Only use the longer jump if Jump or your boots are available this turn and you have 10 feet of movement left. Track that cost on your sheet.</p>":""),
-      buttons
-    });
-    if (!pending() || (move!==false && !Number.isFinite(move))) return;
-    if (!move) return replyDive(card,row);
-    const token=fromUuidSync(row.token);
-    if (!token?.object || canvas.scene?.id!==token.parent.id) return ui.notifications.warn("Open the token’s scene and choose again from chat.");
-    const point=await chooseLanding(token,state().dive,move,card,pending);
-    if (point && pending()) await replyDive(card,row,point);
-  }).catch(report).finally(()=>working.delete(key));
+function reactionRow(row,i) {
+  const offer=row.reaction;
+  if (row.result?.startsWith("Failure")) {
+    return '<tr><td colspan="2"><em>'+escape(row.name)+' was unable to react to the closing wall.</em></td></tr>';
+  }
+  if (offer?.status==="Moved") {
+    return '<tr><td colspan="2"><em>'+escape(row.name)+' dives out of the way of the moving wall.</em></td></tr>';
+  }
+  if (offer?.status!=="Pending") return "";
+  const {feet,normal,rules}=offer;
+  const boost=normal<feet;
+  const button=(distance,label)=>'<button type="button" disabled data-dive-feet="'+distance+'">'+label+'</button>';
+  const extra=boost ? '<p>Use the longer jump only if available this turn. Track 10 ft of movement on your sheet.</p>' : "";
+  return '<tr><td colspan="2"><div class="trap-reaction" data-dive-row="'+i+'">'
+    +'<strong>'+escape(row.name)+' · D&D '+escape(rules)+'</strong>'+extra
+    +button(feet,(boost?"Use 10 ft and reaction":"Use reaction")+" · "+feet+" ft")
+    +(boost && normal>0 ? button(normal,"Ordinary jump · "+normal+" ft") : "")
+    +button(0,"Stay here")+'</div></td></tr>';
 }
 
-Hooks.on("updateChatMessage",card=>{
-  if (!card.author?.isGM) return;
-  const state=card.getFlag(ID,"wallSaves");
-  if (!state?.dive) return;
-  if (!prompted.has(card)) prompted.set(card,new Set());
-  for (const row of state.rows) {
-    if (row.reaction?.status!=="Pending" || row.reaction.user!==game.user.id || prompted.get(card).has(row.token)) continue;
-    prompted.get(card).add(row.token);
-    promptDive(card,row);
-  }
-});
-
+// Only one canvas picker can receive clicks on this client. Escape leaves
+// the decision pending so either authorised user can choose again.
+let picking=false;
 function bindDive(card,html,row,i) {
-  if (row.reaction?.status!=="Pending" || !card.author?.isGM) return;
-  const cell=html.querySelector('[data-wall-row="'+i+'"]');
-  if (!cell || !(gm() || row.reaction.user===game.user.id)) return;
-  for (const action of ["Choose","Pass"]) {
-    const button=document.createElement("button");
-    button.type="button";
-    button.textContent=action;
-    button.addEventListener("click",()=>action==="Choose" ? promptDive(card,row) : replyDive(card,row).catch(report));
-    cell.append(button);
+  const offer=row.reaction;
+  if (offer?.status!=="Pending" || !card.author?.isGM || !(gm() || offer.user===game.user.id)) return;
+  const panel=html.querySelector('[data-dive-row="'+i+'"]');
+  if (!panel) return;
+  const state=()=>card.getFlag(ID,"wallSaves");
+  const pending=()=>game.messages.has(card.id) && state()?.rows.find(r=>r.token===row.token)?.reaction?.status==="Pending";
+  for (const button of panel.querySelectorAll("[data-dive-feet]")) {
+    button.disabled=false;
+    button.addEventListener("click",async()=>{
+      if (!pending()) return;
+      const distance=Number(button.dataset.diveFeet);
+      try {
+        if (!distance) return await replyDive(card,row);
+        if (picking) return ui.notifications.warn("Finish choosing a landing square or press Escape first.");
+        const token=fromUuidSync(row.token);
+        if (!token?.object || canvas.scene?.id!==token.parent.id) return ui.notifications.warn("Open the token’s scene and choose again from chat.");
+        picking=true;
+        try {
+          const point=await chooseLanding(token,state().dive,distance,card,pending);
+          if (point && pending()) await replyDive(card,row,point);
+        } finally { picking=false; }
+      } catch (e) { report(e); }
+    });
   }
 }

@@ -113,10 +113,12 @@ export async function resolveDive(token,dive,offer,point) {
       !legalLanding(token,dive,Math.min(live.feet,offer.feet),point)) return "Move unavailable";
   const origin=token.getCenterPoint();
   const update={x:token.x+point.x-origin.x,y:token.y+point.y-origin.y};
-  if (live.stamp) update["flags."+ID+".reactionTurn"]=live.stamp;
-  await token.update(update);
-  if (token.x!==update.x || token.y!==update.y) return "Move blocked";
+  // Animated coordinates may lag the document. Use Foundry's completion result.
+  const completed=await token.move(update);
+  await token.object?.movementAnimationPromise;
+  if (!completed) return "Move blocked";
   if (live.stamp) {
+    await token.setFlag(ID,"reactionTurn",live.stamp);
     try { await globalThis.MidiQOL?.setReactionUsed?.(token.actor); }
     catch (e) { console.warn("Trap Animator | Midi-QOL reaction tracking failed",e); }
   }
