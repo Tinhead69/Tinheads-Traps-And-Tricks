@@ -2,10 +2,10 @@ import {captureArtwork} from "./tile-snapshot.mjs";
 import {mountPreview,trapDialog} from "./trap-dialog.mjs";
 import {reconstruct} from "./floor-reconstruction.mjs";
 
-// Keep reconstruction in wall-local coordinates. Display the nearest
-// cardinal orientation so the floor stays on the same side as on the map.
+// Cardinal doors keep their scene orientation. Straighten diagonals for editing.
 export function previewOrientation(w,h,rotation) {
-  const turns=(Math.round(rotation/(Math.PI/2))+4)%4;
+  const vertical=Math.abs(Math.cos(rotation))<1e-10;
+  const turns=vertical ? (Math.sin(rotation)>0 ? 1 : 3) : (Math.cos(rotation)<0 ? 2 : 0);
   const sideways=turns%2===1;
   return {
     width:sideways?h:w,height:sideways?w:h,sideways,angle:turns*Math.PI/2,
@@ -40,14 +40,34 @@ export function maskEdge(mask,p,tolerance) {
   return nearest;
 }
 
-export function captureFrame(door,grid) {
+const degree=Math.PI/180;
+function angleLabel(radians) {
+  const tenths=Math.round(radians/degree*10);
+  return (((tenths%1800+1800)%1800)/10).toFixed(1)+"°";
+}
+
+export function captureFrame(door,grid,mode="auto",custom=0) {
   if (!Number.isFinite(grid) || grid<=0) throw new Error("The scene needs a valid grid size.");
   const thickness=Math.max(1,Math.round(grid*0.4));
-  return {...door,height:4*grid+thickness,thickness};
+  const nearest=Math.round(door.rotation/(Math.PI/4))*(Math.PI/4) || 0;
+  let rotation=door.rotation;
+  if (mode==="auto") {
+    if (Math.abs(rotation-nearest)<=3*degree+1e-12) rotation=nearest;
+  } else if (mode!=="exact") {
+    if (mode==="custom" && (!Number.isFinite(custom) || Math.abs(custom)>180))
+      throw new Error("Enter an angle between −180° and 180°.");
+    const axis=mode==="horizontal" ? 0 : mode==="vertical" ? Math.PI/2 : custom*degree;
+    // Pick the equivalent direction closest to the original endpoint order.
+    rotation=axis+Math.round((door.rotation-axis)/Math.PI)*Math.PI;
+  }
+  // Project small corrections. A forced perpendicular override must still
+  // produce a usable full-length crop.
+  const width=mode==="auto" ? Math.max(1,Math.round(door.width*Math.cos(door.rotation-rotation))) : door.width;
+  return {...door,width,height:4*grid+thickness,rotation,thickness};
 }
 
 export async function previewCapture(door,grid) {
-  const frame=captureFrame(door,grid);
+  let frame=captureFrame(door,grid);
   const outline=canvas.stage.addChild(new PIXI.Graphics());
   outline.eventMode="none";
   outline.zIndex=Number.MAX_SAFE_INTEGER;
@@ -57,12 +77,11 @@ export async function previewCapture(door,grid) {
   let dialog,observer;
   const teardown=Hooks.on("canvasTearDown",()=>dialog?.close());
   function initialize(app,source) {
-    const {width:w,height:h}=source;
-    const scale=h/frame.height;
-    const orientation=previewOrientation(w,h,frame.rotation);
-    const {width:vw,height:vh,sides,sideways}=orientation;
+    let {width:w,height:h}=source;
+    let scale=h/frame.height;
+    let orientation=previewOrientation(w,h,frame.rotation);
+    let {width:vw,height:vh,sides,sideways}=orientation;
     const cameraAt=(...args)=>viewport(vw,vh,...args);
-    app.element.querySelector("[data-map-size]").textContent=vw+" × "+vh+" px";
     const view=mountPreview(app.element,"[data-map-preview]",w,h);
     view.style.width="100%";
     view.style.height="36vh";
@@ -74,10 +93,19 @@ export async function previewCapture(door,grid) {
     const pixels=buffer.getContext("2d");
     const ctx=view.getContext("2d");
     const form=view.closest("form") ?? app.form;
-    const {thickness,offset,sampling}=form.elements;
-    sampling.options[1].textContent="A · "+sides[0];
-    sampling.options[2].textContent="B · "+sides[1];
-    thickness.max=Math.ceil((h-2)/scale);
+    const {thickness,offset,sampling,alignment,customAngle}=form.elements;
+    function describeFrame() {
+      app.element.querySelector("[data-map-size]").textContent=vw+" × "+vh+" px · Detected "+
+        angleLabel(door.rotation)+" · Capture "+angleLabel(frame.rotation);
+      sampling.options[1].textContent="A · "+sides[0];
+      sampling.options[2].textContent="B · "+sides[1];
+      thickness.max=Math.ceil((h-2)/scale);
+      outline.rotation=frame.rotation;
+    }
+    describeFrame();
+    alignment.value="auto";
+    customAngle.value=parseFloat(angleLabel(door.rotation));
+    customAngle.disabled=true;
     // Keep numeric controls usable even when an invalid entry needs resetting.
     form.noValidate=true;
     const status=form.querySelector("[data-map-status]");
@@ -184,6 +212,34 @@ export async function previewCapture(door,grid) {
       tab="original";
       adjust(true);
     }
+    function realign() {
+      customAngle.disabled=alignment.value!=="custom";
+      if (!customAngle.disabled && !customAngle.reportValidity()) return;
+      try {
+        const next=captureFrame(door,grid,alignment.value,customAngle.valueAsNumber);
+        const image=readArtwork(next);
+        const prev=mask, oldW=w, oldH=h;
+        source=image;
+        frame=next;
+        ({width:w,height:h}=source);
+        scale=h/frame.height;
+        orientation=previewOrientation(w,h,frame.rotation);
+        ({width:vw,height:vh,sides,sideways}=orientation);
+        buffer.width=w;
+        buffer.height=h;
+        describeFrame();
+        camera=cameraAt(width,height,zoom);
+        const left=clamp(Math.round(prev.left*w/oldW),w-1);
+        const right=Math.max(left+1,clamp(Math.round(prev.right*w/oldW),w));
+        const top=Math.max(1,clamp(Math.round(prev.top*h/oldH),h-2));
+        const bottom=Math.max(top+1,clamp(Math.round(prev.bottom*h/oldH),h-1));
+        thickness.value=Math.max(1,Math.round((bottom-top)/scale));
+        offset.value=Number(((top+bottom-h)/(2*scale)).toFixed(3));
+        update({left,right,top,bottom});
+      } catch (error) { ui.notifications.error(error.message); }
+    }
+    alignment.addEventListener("change",realign);
+    customAngle.addEventListener("change",realign);
     for (const button of tabs) button.addEventListener("click",()=>{
       tab=button.dataset.mapTab;
       show();
@@ -268,10 +324,21 @@ export async function previewCapture(door,grid) {
     observer=new ResizeObserver(resize);
     observer.observe(view);
   }
+  function readArtwork(bounds) {
+    const image=captureArtwork(bounds);
+    if (image.height<3) throw new Error("The door is too long for a usable floor sample.");
+    return image.getContext("2d").getImageData(0,0,image.width,image.height);
+  }
   try {
     const content=document.createElement("div");
     content.innerHTML=`<p data-map-error role="alert" hidden></p><section data-map-controls>
-        <p>Map preview · <span data-map-size>Capturing…</span> · Preview only</p>
+        <p>Preview only · <span data-map-size>Capturing…</span></p>
+        <div class="form-group"><label>Capture alignment</label>
+          <select name="alignment"><option value="auto">Automatic (±3°)</option>
+          <option value="exact">Follow door exactly</option><option value="horizontal">Horizontal</option>
+          <option value="vertical">Vertical</option><option value="custom">Custom angle</option></select>
+          <input type="number" name="customAngle" aria-label="Custom angle in degrees clockwise from horizontal" title="Degrees clockwise from horizontal" min="-180" max="180" step="any" required disabled style="max-width:6em">
+        </div>
         <div style="display:flex;gap:4px;flex-wrap:wrap">
         ${Object.entries({original:"Original",wall:"Extracted wall",floor:"Reconstructed floor",composite:"Composite"})
           .map(([key,title])=>`<button style="flex:1" type="button" data-map-tab="${key}">${title}</button>`).join("")}</div>
@@ -291,10 +358,7 @@ export async function previewCapture(door,grid) {
     function render(event,app) {
       dialog=app ?? event.currentTarget;
       try {
-        const image=captureArtwork(frame);
-        if (image.height<3) throw new Error("The door is too long for a usable floor sample.");
-        const source=image.getContext("2d").getImageData(0,0,image.width,image.height);
-        initialize(dialog,source);
+        initialize(dialog,readArtwork(frame));
       } catch (error) {
         console.error("Trap Animator | Map capture preview",error);
         const message="Could not preview the selected door. "+error.message;

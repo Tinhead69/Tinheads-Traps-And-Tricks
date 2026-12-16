@@ -25,8 +25,33 @@ assert.deepEqual(detail.point(360,105),{x:90,y:240});
 assert.deepEqual(viewport(200,440,600,330,8,-100,999).point(0,330),{x:0,y:440});
 assert.deepEqual(viewport(200,440,600,330,1,0,0).point(300,165),{x:100,y:220});
 
-const door={width:410,x:300,y:250,rotation:Math.PI/4,elevation:-30};
-assert.deepEqual(captureFrame(door,100),{...door,height:440,thickness:40});
+const {pivotFrame}=await import("../Scripts/pivot-wall.mjs");
+for (const [coords,rotation] of [
+  [[100,200,400,203],0],[[100,203,400,200],0],
+  [[400,203,100,200],-Math.PI],[[400,200,100,203],Math.PI],
+  [[100,200,103,500],Math.PI/2],[[103,500,100,200],-Math.PI/2]
+]) {
+  const door=Object.freeze(pivotFrame(coords,1,-30));
+  const frame=captureFrame(door,150);
+  assert.deepEqual(frame,{...door,width:300,rotation,height:660,thickness:60});
+  assert.equal(frame.x,(coords[0]+coords[2])/2);
+  assert.equal(frame.y,(coords[1]+coords[3])/2);
+}
+const diagonalFrame=captureFrame(pivotFrame([0,0,500,500],1,0),100);
+assert.equal(diagonalFrame.height,440);
+assert.equal(diagonalFrame.width,707);
+const radians=d=>d*Math.PI/180;
+for(const [input,expected] of [[0.57,0],[3,0],[3.01,3.01],[22.5,22.5],[42,45],[44.3,45],
+  [48,45],[48.01,48.01],[88.5,90],[135.8,135],[-44,-45],[-133,-135],[179,180]]) {
+  const door=Object.freeze({rotation:radians(input),width:300,x:100,y:200});
+  assert.ok(Math.abs(captureFrame(door,150).rotation-radians(expected))<1e-10);
+  assert.equal(captureFrame(door,150,"exact").rotation,door.rotation);
+}
+const sloped={rotation:radians(44.3),width:300};
+assert.equal(captureFrame(sloped,150,"horizontal").rotation,0);
+assert.equal(captureFrame(sloped,150,"vertical").rotation,Math.PI/2);
+assert.equal(captureFrame(sloped,150,"custom",22.5).rotation,Math.PI/8);
+assert.throws(()=>captureFrame(sloped,150,"custom",NaN));
 const width=20,height=90;
 const rect={left:3,top:40,right:17,bottom:50};
 assert.equal(maskEdge(rect,{x:8,y:40.5},1),"top");

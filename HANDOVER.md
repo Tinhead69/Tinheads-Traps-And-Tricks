@@ -1,5 +1,9 @@
 # Trap Animator · 15 December 2026
 
+## v0.6.1.5 · Grid-aligned Map Capture
+
+Automatic capture snaps within 3° of any multiple of 45° and follows other angles exactly. Test a 300 px door with a 3 px rise on a 150 px grid (300 × 660), 44.3° (45°), and 22.5° (unchanged). Diagonals are horizontal in the editor. Check the rotated scene outline, reversed endpoints, detected and capture angles, and switches between Automatic, Follow door exactly, Horizontal, Vertical and Custom angle. This remains preview only. The separate Pivot Wall tool and Foundry wall coordinates are unchanged.
+
 ## v0.6.1.4 · Mixed paving
 
 Retest the 304 × 660 capture with thickness 29 and offset 0.5. Check that the straight slabs above and curved cobbles below reach the centre without a copied rail. Confirmed repeats are checked row by row. Irregular floors use the adjoining artwork, with local direction estimated for angled joints. The result is an approximation for curved paving. The reported map still needs a live Foundry check.

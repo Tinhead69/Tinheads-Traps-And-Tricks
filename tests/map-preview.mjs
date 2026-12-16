@@ -14,7 +14,7 @@ assert.deepEqual(previewOrientation(150,660,Math.PI).local({x:10,y:20}),{x:140,y
 const source={width:200,height:440,data:new Uint8ClampedArray(200*440*4).fill(255)};
 const mesh={visible:true,renderable:true,texture:{valid:true},alpha:1};
 const copy={copyFrom(){}};
-let outline,disconnected=false;
+let outline,disconnected=false,captureAngle,highlight;
 globalThis.PIXI={
   Graphics:class {
     position={set(){}};
@@ -24,12 +24,12 @@ globalThis.PIXI={
     destroy(){}
   },
   Sprite:class {anchor=copy;position=copy;pivot=copy;scale=copy;skew=copy;},
-  Matrix:class {translate(){return this;} rotate(){return this;} scale(){return this;}},
+  Matrix:class {translate(){return this;} rotate(angle){captureAngle=angle;return this;} scale(){return this;}},
   Container:class {children=[];addChild(item){this.children.push(item);}destroy(){}},
   RenderTexture:{create:()=>({destroy(){}})}
 };
 globalThis.canvas={
-  stage:{scale:{x:1},addChild:g=>g,sortChildren(){}},
+  stage:{scale:{x:1},addChild:g=>highlight=g,sortChildren(){}},
   tiles:{placeables:[]},primary:{background:mesh,children:[mesh]},
   app:{renderer:{render(){},extract:{canvas:()=>({...source,getContext:()=>({getImageData:()=>source})})}}}
 };
@@ -47,6 +47,7 @@ class Control {
   events={};
   addEventListener(key,fn){this.events[key]=fn;}
   setAttribute(){}
+  reportValidity(){return true;}
   get valueAsNumber(){return Number(this.value);}
   fire(name,props={}) {
     this.events[name]({preventDefault(){},stopPropagation(){},pointerId:1,button:0,...props});
@@ -62,10 +63,11 @@ const host={ownerDocument:document,replaceChildren(v){view=v;}};
 const zoom=new Control(),reset=new Control(),thickness=new Control(),offset=new Control();
 const tabs=["original","wall","floor","composite"].map(mapTab=>new Control({mapTab}));
 const buttons=[2,0].map(zoomFactor=>new Control({zoomFactor}));
+const alignment=new Control(),customAngle=new Control(),sizeLabel={};
 const form={
-  elements:{thickness,offset,sampling:Object.assign(new Control(),{value:"auto",options:[{},{},{}]})},
+  elements:{alignment,customAngle,thickness,offset,sampling:Object.assign(new Control(),{value:"auto",options:[{},{},{}]})},
   reportValidity:()=>true,
-  querySelector:key=>({"[data-map-preview]":host,"[data-map-zoom]":zoom,"[data-map-reset]":reset}[key]??{}),
+  querySelector:key=>({"[data-map-size]":sizeLabel,"[data-map-preview]":host,"[data-map-zoom]":zoom,"[data-map-reset]":reset}[key]??{}),
   querySelectorAll:key=>key==="[data-map-tab]"?tabs:buttons
 };
 async function wait({render}) {
@@ -117,5 +119,36 @@ foundry.applications.api.DialogV2.wait=async ({render})=>{
   assert.deepEqual(outline,[-75,-41,150,71]);
   assert.deepEqual(guide,[0,324.5,150,324.5]);
 };
-await previewCapture({width:150,x:0,y:0,rotation:Math.PI/2,elevation:0},150);
+await previewCapture({width:Math.hypot(150,3),x:0,y:0,rotation:Math.atan2(150,3),elevation:0},150);
+assert.equal(captureAngle,-Math.PI/2);
+assert.equal(highlight.rotation,Math.PI/2);
+Object.assign(source,{width:300,height:660,data:new Uint8ClampedArray(300*660*4).fill(255)});
+foundry.applications.api.DialogV2.wait=async ({render})=>{
+  render({}, {element:form});
+  assert.equal(form.elements.sampling.options[1].textContent,"A · above");
+  assert.deepEqual(outline,[-150,-30,300,60]);
+  assert.deepEqual(guide,[0,330,300,330]);
+};
+await previewCapture({width:Math.hypot(300,3),x:150,y:1.5,rotation:Math.atan2(3,300),elevation:0},150);
+assert.ok(captureAngle===0);
+assert.equal(highlight.rotation,0);
+foundry.applications.api.DialogV2.wait=async ({render})=>{
+  render({}, {element:form});
+  assert.match(sizeLabel.textContent,/Detected 44.3° · Capture 45.0°/);
+  assert.equal(captureAngle,-Math.PI/4);
+  assert.equal(highlight.rotation,Math.PI/4);
+  thickness.value=31;
+  thickness.fire("change");
+  const prior=outline.slice();
+  for (const [mode,degrees] of [["exact",44.3],["vertical",90],["horizontal",0],["custom",22.5],["auto",45]]) {
+    customAngle.value=22.5;
+    alignment.value=mode;
+    alignment.fire("change");
+    assert.equal(customAngle.disabled,mode!=="custom");
+    assert.ok(Math.abs(highlight.rotation-degrees*Math.PI/180)<1e-10);
+    assert.equal(captureAngle,-highlight.rotation);
+    assert.equal(outline[3],prior[3]);
+  }
+};
+await previewCapture({width:300,x:0,y:0,rotation:44.3*Math.PI/180,elevation:0},150);
 console.log("Preview zoom, pan, mask precision, tab switching, cancellation and cleanup passed");
