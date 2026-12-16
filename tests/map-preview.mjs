@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 
 // Exercise the actual dialog listeners at the size of the reported capture.
-globalThis.Hooks={on(){},off(){}};
+const hooks={};
+globalThis.Hooks={on(name,fn){(hooks[name]??=new Set()).add(fn);return fn;},off(name,fn){hooks[name].delete(fn);}};
 const {previewCapture,previewOrientation}=await import("../Scripts/map-capture.mjs");
 for (const direction of [1,-1]) {
   const layout=previewOrientation(150,660,direction*Math.PI/2);
@@ -36,10 +37,10 @@ globalThis.canvas={
 globalThis.window={devicePixelRatio:2};
 globalThis.ResizeObserver=class {observe(){} disconnect(){disconnected=true;}};
 globalThis.ImageData=class {};
-let guide;
+let guide,lastAngle;
 const context={
   save(){},restore(){},setLineDash(){},beginPath(){},moveTo(x,y){guide=[x,y];},lineTo(x,y){guide.push(x,y);},stroke(){},
-  setTransform(){},clearRect(){},translate(){},rotate(){},scale(){},drawImage(){},strokeRect(){},putImageData(){}
+  setTransform(){},clearRect(){},translate(){},rotate(a){lastAngle=a;},scale(){},drawImage(){},strokeRect(){},putImageData(){}
 };
 class Control {
   constructor(dataset={}) {this.dataset=dataset;}
@@ -55,6 +56,7 @@ class Control {
 }
 globalThis.document={createElement:()=>Object.assign(new Control(),{
   ownerDocument:document,closest:()=>form,getContext:()=>context,setPointerCapture(){},
+  toBlob(fn){fn(new Blob(["test"],{type:"image/png"}));},
   clientWidth:600,clientHeight:440,
   getBoundingClientRect:()=>({left:0,top:0,width:600,height:440})
 })};
@@ -64,11 +66,13 @@ const zoom=new Control(),reset=new Control(),thickness=new Control(),offset=new 
 const tabs=["original","wall","floor","composite"].map(mapTab=>new Control({mapTab}));
 const buttons=[2,0].map(zoomFactor=>new Control({zoomFactor}));
 const alignment=new Control(),customAngle=new Control(),sizeLabel={};
+const actions=["open","closed","play"].map(pivotAction=>new Control({pivotAction}));
+const direction=new Control(),seconds=new Control();
 const form={
-  elements:{alignment,customAngle,thickness,offset,sampling:Object.assign(new Control(),{value:"auto",options:[{},{},{}]})},
+  elements:{direction,seconds,alignment,customAngle,thickness,offset,sampling:Object.assign(new Control(),{value:"auto",options:[{},{},{}]})},
   reportValidity:()=>true,
   querySelector:key=>({"[data-map-size]":sizeLabel,"[data-map-preview]":host,"[data-map-zoom]":zoom,"[data-map-reset]":reset}[key]??{}),
-  querySelectorAll:key=>key==="[data-map-tab]"?tabs:buttons
+  querySelectorAll:key=>key==="[data-map-tab]"?tabs:key==="[data-pivot-action]"?actions:buttons
 };
 async function wait({render}) {
   render({}, {element:form});
@@ -152,3 +156,122 @@ foundry.applications.api.DialogV2.wait=async ({render})=>{
 };
 await previewCapture({width:300,x:0,y:0,rotation:44.3*Math.PI/180,elevation:0},150);
 console.log("Preview zoom, pan, mask precision, tab switching, cancellation and cleanup passed");
+
+// Run the real editor, persistence and floor hooks with simulated Foundry documents.
+const {configure,syncFloor,pivotLayout}=await import("../Scripts/pivot-wall.mjs");
+globalThis.CONST={WALL_DOOR_TYPES:{SECRET:2}};
+globalThis.game={user:{isGM:true}};
+globalThis.ui={notifications:{info(){},warn(){}}};
+const scene=canvas.scene={grid:{size:150},walls:[]};
+canvas.level={id:"upper",elevation:{base:-30}};
+canvas.ready=true;
+const original={type:"swing",texture:"previous.png",duration:500};
+let saved,updates=0,uploads=0,fail=false,action="close",frameFn;
+const wall={id:"wall1",parent:scene,c:[100,200,400,200],door:2,levels:["upper"],animation:original,
+  getFlag:()=>saved,toObject:()=>({animation:wall.animation}),
+  async update(changes){
+    updates++;
+    assert.deepEqual(Object.keys(changes).sort(),["animation",saved && action==="remove" ?
+      "flags.trap-animator.-=pivotWall":"flags.trap-animator.pivotWall"]);
+    saved=changes["flags.trap-animator.pivotWall"];
+    this.animation=changes.animation;
+  }};
+scene.walls.push(wall);
+scene.walls.get=id=>id===wall.id ? wall : undefined;
+foundry.utils={randomID:()=>String(uploads)};
+foundry.applications.apps={FilePicker:{implementation:{uploadPersistent:async (_id,_folder,file)=>{
+  uploads++;
+  if (fail && file.name.endsWith("-floor.png")) throw new Error("upload failed");
+  return {path:file.name};
+}}}};
+const added=[];
+canvas.primary.addChild=m=>added.push(m);
+foundry.canvas={loadTexture:async src=>({src,valid:true}),groups:{PrimaryCanvasGroup:{SORT_LAYERS:{TILES:500}}},
+  primary:{PrimarySpriteMesh:class {
+    anchor={set(){}};
+    position={set:(x,y)=>this.xy=[x,y]};
+    resize(w,h){this.size=[w,h];}
+    destroy(){this.destroyed=true;}
+  }}};
+globalThis.requestAnimationFrame=fn=>{frameFn=fn;return 123;};
+globalThis.cancelAnimationFrame=()=>{frameFn=null;};
+foundry.applications.api.DialogV2.wait=async ({render,buttons})=>{
+  render({}, {element:form});
+  if (!saved) {
+    thickness.value=31;
+    offset.value=2.5;
+    thickness.fire("change");
+  } else {
+    assert.equal(thickness.valueAsNumber,31);
+    assert.equal(offset.valueAsNumber,2.5);
+    assert.equal(direction.value,"-1");
+  }
+  direction.value="-1";
+  seconds.value=1.5;
+  actions[0].fire("click");
+  assert.equal(lastAngle,-Math.PI/2);
+  actions[1].fire("click");
+  assert.equal(lastAngle,0);
+  actions[2].fire("click");
+  frameFn(performance.now()+1600);
+  assert.equal(lastAngle,-Math.PI/2);
+  return buttons.find(b=>b.action===action).callback();
+};
+const setup=()=>configure(wall,scene,"upper");
+await setup();
+assert.equal(uploads,0);
+assert.equal(frameFn,null);
+action="save";
+fail=true;
+await assert.rejects(setup,/upload failed/);
+assert.equal(updates,0);
+fail=false;
+await setup();
+assert.equal(wall.animation.type,"swivel");
+assert.equal(wall.animation.direction,-1);
+assert.equal(wall.animation.duration,1500);
+assert.deepEqual(saved.original,original);
+assert.equal(saved.floor.y,202.5);
+await syncFloor(wall);
+assert.deepEqual(added[0].xy,[250,202.5]);
+assert.deepEqual(added[0].size,[300,31]);
+assert.equal(added[0].elevation,-30);
+wall.object={doorMeshes:new Set([{elevation:-30,sortLayer:500,sort:12,zIndex:4}])};
+for (const fn of hooks.refreshWall) fn({document:wall});
+assert.equal(added[0].sort,12);
+assert.equal(added[0].zIndex,3);
+wall.ds=1;
+await syncFloor(wall);
+assert.equal(added.length,1);
+await setup();
+assert.deepEqual(saved.original,original);
+await syncFloor(wall);
+assert.ok(added[0].destroyed);
+assert.equal(added.length,2);
+for (const fn of hooks.canvasTearDown) fn();
+assert.ok(added[1].destroyed);
+canvas.level.id="lower";
+await syncFloor(wall);
+assert.equal(added.length,2);
+canvas.level.id="upper";
+canvas.scene.tiles=[];
+for (const fn of hooks.canvasReady) fn();
+await Promise.resolve();
+assert.equal(added.length,3);
+wall.c[0]+=1;
+await syncFloor(wall);
+assert.ok(added[2].destroyed);
+wall.c[0]-=1;
+await syncFloor(wall);
+assert.equal(added.length,4);
+action="remove";
+await setup();
+await syncFloor(wall);
+assert.ok(added[3].destroyed);
+assert.equal(saved,undefined);
+assert.deepEqual(wall.animation,original);
+const vertical=pivotLayout({width:300,rotation:Math.PI/2},{
+  source,frame:{x:100,y:200,width:900,height:660,rotation:Math.PI/2,elevation:0},
+  mask:{left:310,right:590,top:317,bottom:348}});
+assert.deepEqual([vertical.floor.x,vertical.floor.y,vertical.depth],[97.5,200,36]);
+console.log("Pivot preview, cancellation, upload failure, save, edit, level filtering, reload and removal passed");

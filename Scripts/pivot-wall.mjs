@@ -1,5 +1,4 @@
-import { captureArtwork, encodeSnapshot } from "./tile-snapshot.mjs";
-import { mountPreview, trapDialog } from "./trap-dialog.mjs";
+import { encodeSnapshot } from "./tile-snapshot.mjs";
 import { previewCapture } from "./map-capture.mjs";
 
 const ID="trap-animator";
@@ -100,112 +99,151 @@ export function restorePivot(previous) {
   return {animation:previous.original,["flags."+ID+".-=pivotWall"]:null};
 }
 
-async function configure(wall,scene,level) {
+// Transform the selected pixels from the editor to the secret door's local
+// coordinates. Transparent padding keeps the native pivot at the wall midpoint.
+export function pivotLayout(door,{frame,mask,source}) {
+  const sx=frame.width/source.width, sy=frame.height/source.height;
+  const x=(mask.left-source.width/2)*sx, y=(mask.top-source.height/2)*sy;
+  const width=(mask.right-mask.left)*sx, height=(mask.bottom-mask.top)*sy;
+  const rotation=frame.rotation-door.rotation;
+  const c=Math.cos(rotation), s=Math.sin(rotation);
+  const extent=Math.abs(x+width/2)*Math.abs(s)+Math.abs(y+height/2)*Math.abs(c)
+    + (width*Math.abs(s)+height*Math.abs(c))/2;
+  const pixels=Math.max(1,Math.round(door.width/sx));
+  const depth=Math.max(1,Math.ceil(2*extent*pixels/door.width-1e-6));
+  const cx=x+width/2,cy=y+height/2;
+  return {x,y,width,height,rotation,pixels,depth,
+    floor:{x:frame.x+cx*Math.cos(frame.rotation)-cy*Math.sin(frame.rotation),
+      y:frame.y+cx*Math.sin(frame.rotation)+cy*Math.cos(frame.rotation),
+      width,height,rotation:frame.rotation,elevation:frame.elevation}};
+}
+
+function textures(door,choice) {
+  const {mask,source,result}=choice;
+  const layout=pivotLayout(door,choice);
+  const {left,top,right,bottom}=mask;
+  const crop=data=>{
+    const image=document.createElement("canvas");
+    image.width=right-left;
+    image.height=bottom-top;
+    image.getContext("2d").putImageData(new ImageData(data,source.width,source.height),-left,-top);
+    return image;
+  };
+  const panel=document.createElement("canvas");
+  panel.width=layout.pixels;
+  panel.height=layout.depth;
+  const ctx=panel.getContext("2d");
+  ctx.translate(panel.width/2,panel.height/2);
+  ctx.scale(panel.width/door.width,panel.width/door.width);
+  ctx.rotate(layout.rotation);
+  ctx.drawImage(crop(result.wall),layout.x,layout.y,layout.width,layout.height);
+  return {panel,floor:crop(result.floor),layout};
+}
+
+async function upload(image,name) {
+  const file=new File([await encodeSnapshot(image)],name+".png",{type:"image/png"});
+  const result=await foundry.applications.apps.FilePicker.implementation.uploadPersistent(ID,"",file,{}, {notify:false});
+  if (!result?.path) throw new Error("Foundry could not save the pivot artwork.");
+  return result.path;
+}
+
+export async function configure(wall,scene,level) {
   const previous=wall.getFlag(ID,"pivotWall");
   const endpoints=Array.from(wall.c);
-  const grid=scene.grid;
-  const elevation=canvas.level?.elevation.base ?? 0;
+  const before=JSON.stringify([previous,wall.toObject().animation,Array.from(wall.levels??[])]);
+  const door=pivotFrame(endpoints,1,canvas.level?.elevation.base??0);
   const assertCurrent=()=>{
     if (!game.user.isGM || !canvas.ready || canvas.scene!==scene || canvas.level?.id!==level
-      || scene.walls.get(wall.id)!==wall || !available(wall,level) || endpoints.some((n,i)=>wall.c[i]!==n))
+      || scene.walls.get(wall.id)!==wall || !available(wall,level) || endpoints.some((n,i)=>wall.c[i]!==n)
+      || before!==JSON.stringify([wall.getFlag(ID,"pivotWall"),wall.toObject().animation,Array.from(wall.levels??[])]))
       throw new Error("The door or viewed level changed. Select the secret door again.");
   };
-  const thickness=previous?.thickness ?? Math.max(1,Math.round(grid.size*0.4));
-  const initial=pivotFrame(endpoints,thickness,elevation);
-  const outline=canvas.stage.addChild(new PIXI.Graphics());
-  outline.zIndex=Number.MAX_SAFE_INTEGER;
-  outline.eventMode="none";
-  canvas.stage.sortChildren();
-  let image,frame,animation,dialog;
-  const tearDown=Hooks.on("canvasTearDown",()=>dialog?.close());
-  const read=form=>({
-    thickness:form.elements.thickness.valueAsNumber,
-    direction:Number(form.elements.direction.value),
-    duration:Math.round(form.elements.seconds.valueAsNumber*1000)
-  });
-  function preview(form,play=false) {
-    assertCurrent();
-    cancelAnimationFrame(animation);
-    const values=read(form);
-    const view=form.querySelector("[data-pivot-view] canvas");
-    const ctx=view.getContext("2d");
-    ctx.clearRect(0,0,view.width,view.height);
-    outline.clear();
-    if (!form.checkValidity()) return;
-    if (frame?.height!==values.thickness) {
-      const next=pivotFrame(endpoints,values.thickness,elevation);
-      image=captureArtwork(next);
-      frame=next;
-    }
-    outline.position.set(frame.x,frame.y);
-    outline.rotation=frame.rotation;
-    outline.lineStyle(2/canvas.stage.scale.x,0xffaf38).drawRect(-frame.width/2,-frame.height/2,frame.width,frame.height);
-    const scale=(view.height-14)/Math.hypot(frame.width,frame.height);
-    const start=performance.now();
-    const draw=now=>{
-      const progress=play ? Math.min(2,(now-start)/values.duration) : 0;
-      ctx.clearRect(0,0,view.width,view.height);
-      ctx.save();
-      ctx.translate(view.width/2,view.height/2);
-      ctx.rotate(frame.rotation+values.direction*(1-Math.abs(1-progress))*Math.PI/2);
-      ctx.scale(scale,scale);
-      ctx.drawImage(image,-frame.width/2,-frame.height/2,frame.width,frame.height);
-      ctx.restore();
-      if (play && progress<2) animation=requestAnimationFrame(draw);
-    };
-    draw(start);
+  const choice=await previewCapture(door,scene.grid.size,{previous});
+  if (!choice) return;
+  assertCurrent();
+  if (choice==="remove") {
+    await wall.update(restorePivot(previous));
+    return ui.notifications.info("Pivot removed and previous door animation restored.");
   }
+  const {panel,floor,layout}=textures(door,choice);
+  const name="pivot-"+wall.id+"-"+foundry.utils.randomID();
+  const [texture,src]=await Promise.all([upload(panel,name+"-panel"),upload(floor,name+"-floor")]);
+  assertCurrent();
+  const update=pivotUpdate(wall,texture,{...choice,thickness:layout.height});
+  Object.assign(update["flags."+ID+".pivotWall"],{
+    capture:choice.capture, floor:{...layout.floor,src,level:level??null,endpoints,texture}
+  });
+  await wall.update(update);
+  ui.notifications.info("Pivot saved. Open and close the secret door as GM.");
+}
+
+// Draw the repair as a non-interactive floor overlay, never a permanent tile.
+// It is deliberately outside the artwork captured by the map editor.
+const repairs=new Map();
+function orderFloor(wall,mesh) {
+  const layer=foundry.canvas.groups.PrimaryCanvasGroup.SORT_LAYERS.TILES;
+  const panel=wall.object?.doorMeshes?.values().next().value;
+  // Keep the patch above the map art and under the native swivel mesh.
+  const beside=panel && panel.elevation===mesh.elevation && panel.sortLayer===layer;
+  const sort=beside ? panel.sort : Number.MAX_SAFE_INTEGER;
+  const zIndex=beside ? panel.zIndex-1 : 0;
+  if (mesh.sortLayer!==layer) mesh.sortLayer=layer;
+  if (mesh.sort!==sort) mesh.sort=sort;
+  if (mesh.zIndex!==zIndex) mesh.zIndex=zIndex;
+}
+
+function clearFloor(id) {
+  const current=repairs.get(id);
+  repairs.delete(id);
+  if (current?.mesh && !current.mesh.destroyed) current.mesh.destroy();
+}
+
+export async function syncFloor(wall) {
+  if (wall.parent!==canvas.scene) return;
+  const floor=wall.getFlag(ID,"pivotWall")?.floor;
+  const id=wall.id;
+  if (!floor || floor.level!==(canvas.level?.id??null) || !available(wall,canvas.level?.id)
+    || floor.endpoints.some((n,i)=>wall.c[i]!==n)
+    || wall.animation?.type!=="swivel" || wall.animation.texture!==floor.texture) {
+    clearFloor(id);
+    return;
+  }
+  if (repairs.get(id)?.src===floor.src) return;
+  clearFloor(id);
+  const pending={src:floor.src};
+  repairs.set(id,pending);
   try {
-    const choice=await foundry.applications.api.DialogV2.wait({
-      ...trapDialog(400),window:{title:"Create Trick · Pivot Wall"},rejectClose:false,modal:false,
-      content:`<p>Secret door · ${Math.round(initial.width)} px · Centre pivot 90°</p>
-        <div class="form-group"><label>Wall thickness (px)</label><input type="number" min="1" step="1" required name="thickness" value="${thickness}"></div>
-        <div class="form-group"><label>Direction</label><select name="direction"><option value="1">Clockwise</option>
-          <option value="-1" ${previous?.direction===-1?"selected":""}>Anticlockwise</option></select></div>
-        <div class="form-group"><label>Duration (seconds)</label><input type="number" min="0.1" step="0.1" required name="seconds" value="${(previous?.duration ?? 3000)/1000}"></div>
-        <div data-pivot-view style="display:grid;place-items:center;background:#24252a;border-radius:4px"></div>
-        <button type="button" data-pivot-preview>Preview opening and closing</button>
-        <p class="hint">The orange outline marks the capture area. The original map remains visible beneath the swivel. Open and close the secret door normally as GM.</p>`,
-      render:(_event,app)=>{
-        dialog=app;
-        mountPreview(app.element,"[data-pivot-view]",352,186);
-        const button=app.element.querySelector("[data-pivot-preview]");
-        const form=button.form;
-        const refresh=play=>{
-          try { preview(form,play); }
-          catch(error) { image=frame=null; ui.notifications.error(error.message); }
-        };
-        form.addEventListener("input",()=>refresh(false));
-        button.addEventListener("click",()=>refresh(true));
-        refresh(false);
-      },
-      buttons:[
-        {action:"save",label:"Save Trick",callback:(_e,b)=>{
-          preview(b.form);
-          if (!b.form.reportValidity() || !image) return null;
-          return read(b.form);
-        }},
-        ...(previous ? [{action:"remove",label:"Remove Trick",callback:()=>"remove"}] : []),
-        {action:"cancel",label:"Cancel",callback:()=>null}
-      ]
-    });
-    if (!choice) return;
-    assertCurrent();
-    if (choice==="remove") {
-      await wall.update(restorePivot(previous));
-      return ui.notifications.info("Previous door animation restored.");
-    }
-    const file=new File([await encodeSnapshot(image)],"pivot-"+wall.id+"-"+foundry.utils.randomID()+".png",{type:"image/png"});
-    const result=await foundry.applications.apps.FilePicker.implementation.uploadPersistent(ID,"",file,{}, {notify:false});
-    assertCurrent();
-    await wall.update(pivotUpdate(wall,result?.path,choice));
-    ui.notifications.info("Pivot Wall saved. Use the secret door control to open and close it.");
-  } finally {
-    cancelAnimationFrame(animation);
-    Hooks.off("canvasTearDown",tearDown);
-    if (!outline.destroyed) outline.destroy();
+    const texture=await foundry.canvas.loadTexture(floor.src);
+    if (repairs.get(id)!==pending) return;
+    if (!texture?.valid) throw new Error("Could not load the pivot floor.");
+    const mesh=pending.mesh=new foundry.canvas.primary.PrimarySpriteMesh({texture});
+    mesh.eventMode="none";
+    mesh.anchor.set(0.5);
+    mesh.resize(floor.width,floor.height);
+    mesh.position.set(floor.x,floor.y);
+    mesh.rotation=floor.rotation;
+    mesh.elevation=floor.elevation;
+    orderFloor(wall,mesh);
+    canvas.primary.addChild(mesh);
+  } catch(error) {
+    if (repairs.get(id)!==pending) return;
+    clearFloor(id);
+    console.error("Trap Animator | Pivot floor",error);
+    if (game.user.isGM) ui.notifications.warn("Pivot floor could not be displayed. Recapture the secret door.");
   }
 }
+
+Hooks.on("canvasReady",()=>{
+  for (const wall of canvas.scene.walls) if (wall.getFlag(ID,"pivotWall")?.floor) void syncFloor(wall);
+});
+Hooks.on("canvasTearDown",()=>{for (const id of repairs.keys()) clearFloor(id);});
+Hooks.on("refreshWall",object=>{
+  const mesh=repairs.get(object.document.id)?.mesh;
+  if (mesh && !mesh.destroyed) orderFloor(object.document,mesh);
+});
+Hooks.on("updateWall",wall=>{if (canvas.ready) void syncFloor(wall);});
+Hooks.on("createWall",wall=>{if (canvas.ready) void syncFloor(wall);});
+Hooks.on("deleteWall",wall=>{if (wall.parent===canvas.scene) clearFloor(wall.id);});
 
 Hooks.on("getSceneControlButtons",controls=>{
   if (!controls.tiles) return;
@@ -226,7 +264,6 @@ Hooks.on("getSceneControlButtons",controls=>{
       } finally { busy=false; }
     }};
   }
-  register("mapCapture","Map Capture · Preview","fa-solid fa-crop-simple",(wall,scene)=>
-    previewCapture(pivotFrame(wall.c,1,canvas.level?.elevation.base ?? 0),scene.grid.size));
+  register("mapCapture","Map Capture · Preview","fa-solid fa-crop-simple",configure);
   register("createTrick","Create Trick · Pivot Wall","fa-solid fa-door-open",configure);
 });

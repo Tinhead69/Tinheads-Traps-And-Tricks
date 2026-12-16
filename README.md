@@ -8,6 +8,15 @@ Trap Animator adds **Floor Pit**, **Dart Wall**, and **Poison Gas** to Foundry�
 2. Extract the ZIP into your Foundry user data directory’s `Data/modules` folder. The manifest should end up at `Data/modules/trap-animator/module.json`.
 3. Restart Foundry if it was running. Launch your world and enable **Trap Animator** under **Game Settings → Manage Modules**.
 
+## Secret door pivots (0.6.2)
+
+1. As GM, open **Tiles → Create Trick · Pivot Wall** or **Map Capture · Preview**. Right-drag to pan, scroll to zoom and click an existing highlighted secret door. Escape cancels selection.
+2. In **Original**, fit the orange mask to the artwork between the door endpoints. Scroll to zoom and Shift-drag to pan. Check **Extracted wall** and **Reconstructed floor**. Automatic reconstruction joins the two floors at the dashed centreline.
+3. Choose the opening direction and duration. Use **Closed**, **Open** or **Play preview** to check the 90° turn. Close to discard the preview or choose **Save pivot** to upload the two images and configure the wall.
+4. Open and close the secret door using Foundry's normal GM door control. Select it again in the editor to update it or **Remove pivot** and restore its previous animation.
+
+The floor repair is a visual overlay on the captured level. The native animation belongs to the wall, so use a door assigned to one level if the maps differ. Recapture after moving the door. Removing the trick leaves uploaded PNGs in persistent storage. The background, movement rules and token positions are unchanged.
+
 ## Trap chat (0.5.5)
 
 When the GM confirms a character-triggered trap, everyone sees the token's name and the announcement. Manual activations without a named character announce **A trap has been triggered**. Trigger and damage cards use public visibility independently of the GM's roll mode. The original confirmation remains GM-only. The public card lists the save outcome for each affected token. Save requests go to that token's owners and all GMs. For saves without a roll result the active GM can record success or failure. Reset expires pending requests.

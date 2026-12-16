@@ -1,5 +1,9 @@
 # Trap Animator · 15 December 2026
 
+## v0.6.2 · Secret door pivot
+
+Both Tiles tools now open one editor. Save uses the selected panel, repaired floor and native Swivel. Check a 300 px horizontal door with a 31 px mask and 2.5 px offset, then a vertical one. Verify that the closed artwork lines up, the panel remains above the stationary repair and the direction matches the preview. Watch the GM toggle from a player client, reload open, change levels, edit direction and duration, then remove and verify the original animation. Check persistent file access. This is a visual trick with native door movement rules. Diagonal refinements are deferred.
+
 ## v0.6.1.6 · Wider floor analysis
 
 Map Capture includes two squares beyond each end and on each side of the initial door mask. A 291 × 60 door at 69.3° on a 150 px grid should display 891 × 660. Confirm the orange selection covers just the door, including after Reset mask. Check for diagonal repeats on the reconstructed floor. If no repeat is confirmed the tool still uses nearby floor. Check both manual floor choices and zoom on a live scene.

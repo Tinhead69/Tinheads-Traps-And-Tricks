@@ -67,7 +67,7 @@ export function captureFrame(door,grid,mode="auto",custom=0) {
   return {...door,width:width+4*grid,height:4*grid+thickness,rotation,thickness,padding:2*grid};
 }
 
-export async function previewCapture(door,grid) {
+export async function previewCapture(door,grid,pivot=null) {
   let frame=captureFrame(door,grid);
   const outline=canvas.stage.addChild(new PIXI.Graphics());
   outline.eventMode="none";
@@ -75,7 +75,7 @@ export async function previewCapture(door,grid) {
   outline.position.set(frame.x,frame.y);
   outline.rotation=frame.rotation;
   canvas.stage.sortChildren();
-  let dialog,observer;
+  let dialog,observer,animation,readPivot;
   const teardown=Hooks.on("canvasTearDown",()=>dialog?.close());
   function initialize(app,source) {
     let {width:w,height:h}=source;
@@ -85,7 +85,7 @@ export async function previewCapture(door,grid) {
     const cameraAt=(...args)=>viewport(vw,vh,...args);
     const view=mountPreview(app.element,"[data-map-preview]",w,h);
     view.style.width="100%";
-    view.style.height="36vh";
+    view.style.height=pivot?"30vh":"36vh";
     view.style.minWidth="0";
     view.style.display="block";
     const buffer=view.ownerDocument.createElement("canvas");
@@ -113,6 +113,7 @@ export async function previewCapture(door,grid) {
     const tabs=[...form.querySelectorAll("[data-map-tab]")];
     const clamp=(v,max)=>Math.max(0,Math.min(max,v));
     let tab="original", mask, result, anchor, pan, camera, edge, pointer;
+    let panel,angle=0,canSave=false;
     let zoom=1,width=600,height=320;
     const readout=form.querySelector("[data-map-zoom]");
     function draw(rect=mask) {
@@ -126,6 +127,13 @@ export async function previewCapture(door,grid) {
       ctx.translate(-w/2,-h/2);
       ctx.imageSmoothingEnabled=camera.scale<1;
       ctx.drawImage(buffer,0,0);
+      if (tab==="pivot" && panel) {
+        ctx.save();
+        ctx.translate(w/2,h/2);
+        ctx.rotate(angle);
+        ctx.drawImage(panel,-w/2,-h/2);
+        ctx.restore();
+      }
       if (tab==="original") {
         ctx.lineWidth=1.5/camera.scale;
         ctx.strokeStyle="#ffaf38";
@@ -177,6 +185,7 @@ export async function previewCapture(door,grid) {
       magnify(zoom*Math.pow(1.25,-Math.sign(e.deltaY)),p.x,p.y);
     },{passive:false});
     function show() {
+      if (animation!=null) { cancelAnimationFrame(animation); animation=null; }
       for (const button of tabs) {
         const active=button.dataset.mapTab===tab;
         button.setAttribute("aria-pressed",String(active));
@@ -184,7 +193,13 @@ export async function previewCapture(door,grid) {
       }
       const editing=tab==="original";
       view.style.cursor=editing?"crosshair":"grab";
-      pixels.putImageData(editing ? source : new ImageData(result[tab],w,h),0,0);
+      pixels.putImageData(editing ? source : new ImageData(result[tab==="pivot"?"floor":tab],w,h),0,0);
+      if (tab==="pivot") {
+        panel ??=view.ownerDocument.createElement("canvas");
+        panel.width=w;
+        panel.height=h;
+        panel.getContext("2d").putImageData(new ImageData(result.wall,w,h),0,0);
+      }
       draw();
     }
     function update(next) {
@@ -192,12 +207,18 @@ export async function previewCapture(door,grid) {
       result=reconstruct(source,mask,sampling.value,frame.rotation);
       const {left,top,right,bottom}=mask;
       const sx=frame.width/w;
+      const farX=Math.max(w/2-left,right-w/2)*sx;
+      const farY=Math.max(h/2-top,bottom-h/2)/scale;
+      const turn=frame.rotation-door.rotation;
+      const outside=farX*Math.abs(Math.cos(turn))+farY*Math.abs(Math.sin(turn))>door.width/2+1;
+      canSave=!result.missing && !outside;
       outline.clear().lineStyle(2/canvas.stage.scale.x,0xffaf38)
         .drawRect((left-w/2)*sx,(top-h/2)/scale,(right-left)*sx,(bottom-top)/scale);
       const describe=i=>result.lateral[i] ? "diagonal repeat" :
         result.periods[i] ? "repeats every "+Math.round(result.periods[i]/scale)+" px" :
         "nearby floor";
       status.textContent=result.missing ? "Incomplete floor sample. Some original pixels remain. Try the other side or a smaller mask." :
+        pivot && outside ? "The mask extends beyond the door ends. Trim it or choose Follow door exactly before saving." :
         "A ("+sides[0]+") · "+describe(0)+"   /   B ("+sides[1]+") · "+describe(1);
       show();
     }
@@ -213,6 +234,7 @@ export async function previewCapture(door,grid) {
       thickness.value=frame.thickness;
       offset.value=0;
       tab="original";
+      angle=0;
       adjust(true);
     }
     function realign() {
@@ -241,7 +263,7 @@ export async function previewCapture(door,grid) {
         thickness.value=Math.max(1,Math.round((bottom-top)/scale));
         offset.value=Number(((top+bottom-h)/(2*scale)).toFixed(3));
         update({left,right,top,bottom});
-      } catch (error) { ui.notifications.error(error.message); }
+      } catch (error) { canSave=false; ui.notifications.error(error.message); }
     }
     alignment.addEventListener("change",realign);
     customAngle.addEventListener("change",realign);
@@ -324,6 +346,58 @@ export async function previewCapture(door,grid) {
       update(next);
     });
     reset();
+    if (pivot) {
+      const {direction,seconds}=form.elements;
+      const prior=pivot.previous;
+      direction.value=String(prior?.direction??1);
+      seconds.value=String((prior?.duration??3000)/1000);
+      const saved=prior?.capture;
+      if (saved) {
+        alignment.value=saved.alignment;
+        customAngle.value=saved.customAngle;
+        sampling.value=saved.sampling;
+        realign();
+        if (saved.width===w && saved.height===h) {
+          const m=saved.mask;
+          thickness.value=Math.max(1,Math.round((m.bottom-m.top)/scale));
+          offset.value=Number(((m.top+m.bottom-h)/(2*scale)).toFixed(3));
+          update({...m});
+        }
+      } else if (prior?.thickness) {
+        thickness.value=prior.thickness;
+        adjust();
+      }
+      function preview(action) {
+        if (!form.reportValidity()) return;
+        const end=Number(direction.value)*Math.PI/2;
+        angle=action==="open" ? end : 0;
+        tab="pivot";
+        show();
+        if (action!=="play") return;
+        const start=performance.now(),duration=seconds.valueAsNumber*1000;
+        const tick=now=>{
+          const t=Math.min(2.4,Math.max(0,(now-start)/duration));
+          const progress=Math.min(1,t,2.4-t);
+          angle=end*(1-Math.cos(Math.PI*progress))/2;
+          draw();
+          animation=t<2.4 ? requestAnimationFrame(tick) : null;
+        };
+        animation=requestAnimationFrame(tick);
+      }
+      for (const button of form.querySelectorAll("[data-pivot-action]"))
+        button.addEventListener("click",()=>preview(button.dataset.pivotAction));
+      direction.addEventListener("change",()=>preview("open"));
+      readPivot=()=>{
+        if (!form.reportValidity()) return null;
+        if (!canSave) {
+          ui.notifications.warn(status.textContent);
+          return null;
+        }
+        return {frame,mask,source,result,direction:Number(direction.value),
+          duration:Math.round(seconds.valueAsNumber*1000),
+          capture:{width:w,height:h,mask,alignment:alignment.value,customAngle:customAngle.valueAsNumber,sampling:sampling.value}};
+      };
+    }
     resize();
     observer?.disconnect();
     observer=new ResizeObserver(resize);
@@ -337,7 +411,7 @@ export async function previewCapture(door,grid) {
   try {
     const content=document.createElement("div");
     content.innerHTML=`<p data-map-error role="alert" hidden></p><section data-map-controls>
-        <p>Preview only · <span data-map-size>Capturing…</span></p>
+        <p><span data-map-size>Capturing…</span></p>
         <div class="form-group"><label>Capture alignment</label>
           <select name="alignment"><option value="auto">Automatic (±3°)</option>
           <option value="exact">Follow door exactly</option><option value="horizontal">Horizontal</option>
@@ -359,7 +433,16 @@ export async function previewCapture(door,grid) {
         <div class="form-group"><label>Offset (scene px)</label><input required type="number" name="offset" step="any"></div>
         <div class="form-group"><label>Floor source</label><select name="sampling"><option value="auto">Automatic · Meet at centre</option><option value="a">A · Above</option><option value="b">B · Below</option></select></div>
         <p data-map-status role="status" class="hint"></p>
-        <button type="button" data-map-reset>Reset mask</button></section>`;
+        <button type="button" data-map-reset>Reset mask</button>
+        ${pivot ? `<fieldset><legend>Secret door · Centre pivot 90°</legend>
+        <div class="form-group"><label>Opening</label>
+          <select name="direction"><option value="1">Clockwise</option><option value="-1">Anticlockwise</option></select>
+          <input type="number" name="seconds" value="3" min="0.1" step="0.1" required style="max-width:5em" aria-label="Duration in seconds"> seconds</div>
+        <div style="display:flex;gap:4px">
+          <button type="button" data-pivot-action="closed">Closed</button>
+          <button type="button" data-pivot-action="open">Open</button>
+          <button type="button" data-pivot-action="play">Play preview</button>
+        </div><p class="hint">Preview only until saved. Use the GM secret door control to open and close the wall.</p></fieldset>` : ""}</section>`;
     function render(event,app) {
       dialog=app ?? event.currentTarget;
       try {
@@ -374,11 +457,15 @@ export async function previewCapture(door,grid) {
         alert.hidden=false;
       }
     }
-    await foundry.applications.api.DialogV2.wait({
-      ...trapDialog(650),window:{title:"Map Capture · Secret door preview"},modal:false,rejectClose:false,content,
-      render,buttons:[{action:"close",label:"Close preview"}]
+    return await foundry.applications.api.DialogV2.wait({
+      ...trapDialog(650),window:{title:"Map Capture · Secret door pivot"},modal:false,rejectClose:false,content,
+      render,buttons:[
+        ...(pivot ? [{action:"save",label:pivot.previous?"Update pivot":"Save pivot",callback:()=>readPivot?.()}] : []),
+        ...(pivot?.previous ? [{action:"remove",label:"Remove pivot",callback:()=>"remove"}] : []),
+        {action:"close",label:"Close",default:true,callback:()=>null}]
     });
   } finally {
+    if (animation!=null) cancelAnimationFrame(animation);
     observer?.disconnect();
     Hooks.off("canvasTearDown",teardown);
     if (!outline.destroyed) outline.destroy();
