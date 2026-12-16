@@ -1,5 +1,11 @@
 # Trap Animator · 15 December 2026
 
+## v0.6.1.2 · Scene navigation and preview orientation
+
+The preview follows the nearest cardinal map orientation. Check the 150 × 660 sample displays as 660 × 150, with left/right floor labels and edge dragging matching the scene.
+
+Test Tiles → Map Capture and the shared Pivot Wall picker. Right-drag and use the wheel to navigate before selecting a highlighted door. Left-click empty space to keep picking. Escape should remove highlights and restore normal interactions. Repeat at a different zoom and select a door after panning.
+
 ## v0.6.1.1 · Zoom and floor repeats
 
 In Map Capture, use the wheel or −/+ to zoom up to 16× the fitted view. Shift-drag or middle-drag to pan. Drag an orange edge on Original to resize the mask. Compare the same area across tabs and use Fit to reset the view. Check both floor samples for repeat distances in scene pixels. The detector looks perpendicular to the wall and needs at least two visible cycles per side to confirm a repeat. Test a staggered floor, a plain floor and a doorway separating different textures in Foundry.

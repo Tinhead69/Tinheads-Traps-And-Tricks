@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 
 const hooks={};
 globalThis.Hooks={on:(name,fn)=>hooks[name]=fn};
-const {pivotFrame,nearestDoor,pivotUpdate,restorePivot}=await import("../Scripts/pivot-wall.mjs");
+const {pivotFrame,nearestDoor,pivotUpdate,restorePivot,selectDoor}=await import("../Scripts/pivot-wall.mjs");
 const a={c:[10,20,110,20]}, b={c:[60,40,60,120]};
 assert.equal(nearestDoor([a,b],{x:62,y:60},6),b);
 assert.equal(nearestDoor([a,b],{x:111,y:22},6),a);
@@ -39,4 +39,46 @@ game.user.isGM=true;
 hooks.getSceneControlButtons(controls);
 assert.equal(controls.tiles.tools.createTrick.visible,true);
 assert.equal(controls.tiles.tools.mapCapture.visible,true);
+globalThis.window=new EventTarget();
+globalThis.ui={notifications:{info(){}}};
+globalThis.CONST={WALL_DOOR_TYPES:{SECRET:2}};
+Hooks.off=(name,fn)=>{assert.equal(hooks[name],fn);delete hooks[name];};
+globalThis.PIXI={Graphics:class {
+  clear(){return this;}
+  lineStyle(){return this;}
+  moveTo(){return this;}
+  lineTo(){return this;}
+  destroy(){this.destroyed=true;}
+}};
+const view=new EventTarget();
+let overlay,panX=0;
+const stage={scale:{x:1},addChild(g){return overlay=g;},sortChildren(){}};
+globalThis.canvas={app:{view},stage,canvasCoordinatesFromClient:({x,y})=>({x:x/stage.scale.x+panX,y:y/stage.scale.x})};
+const door={...a,door:2},scene={walls:[door]};
+const dispatch=(target,type,props)=>target.dispatchEvent(Object.assign(new Event(type,{cancelable:true}),props));
+const click=(button,clientX,clientY)=>dispatch(view,"pointerdown",{button,clientX,clientY});
+const pending=selectDoor(scene,null,"Map Capture");
+assert.equal(overlay.eventMode,"none");
+assert.equal(click(2,50,20),true);
+assert.equal(click(1,50,20),true);
+assert.equal(dispatch(view,"wheel",{deltaY:1}),true);
+assert.equal(click(0,200,200),false);
+assert.ok(!overlay.destroyed);
+stage.scale.x=2;
+panX=50;
+hooks.canvasPan();
+assert.equal(click(0,10,40),false);
+assert.equal(await pending,door);
+assert.ok(overlay.destroyed);
+assert.equal(click(0,10,40),true);
+const cancelled=selectDoor(scene,null,"Map Capture");
+assert.equal(dispatch(window,"keydown",{key:"Escape"}),false);
+assert.equal(await cancelled,null);
+assert.equal(dispatch(window,"keydown",{key:"Escape"}),true);
+assert.equal(click(0,10,40),true);
+const leaving=selectDoor(scene,null,"Map Capture");
+hooks.canvasTearDown();
+assert.equal(await leaving,null);
+assert.equal(hooks.canvasPan,undefined);
+assert.ok(overlay.destroyed);
 console.log("Pivot wall selection, orientation, native swivel settings and restoration passed");

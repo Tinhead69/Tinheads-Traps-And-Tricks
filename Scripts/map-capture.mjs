@@ -2,6 +2,23 @@ import {captureArtwork} from "./tile-snapshot.mjs";
 import {mountPreview,trapDialog} from "./trap-dialog.mjs";
 import {reconstruct} from "./floor-reconstruction.mjs";
 
+// Keep reconstruction in wall-local coordinates. Display the nearest
+// cardinal orientation so the floor stays on the same side as on the map.
+export function previewOrientation(w,h,rotation) {
+  const turns=(Math.round(rotation/(Math.PI/2))+4)%4;
+  const sideways=turns%2===1;
+  return {
+    width:sideways?h:w,height:sideways?w:h,sideways,angle:turns*Math.PI/2,
+    sides:[["above","below"],["right","left"],["below","above"],["left","right"]][turns],
+    local({x,y}) {
+      if (turns===1) return {x:y,y:h-x};
+      if (turns===2) return {x:w-x,y:h-y};
+      if (turns===3) return {x:w-y,y:x};
+      return {x,y};
+    }
+  };
+}
+
 // Use the same transform for drawing and picking. All mask coordinates stay
 // in the original captured image, regardless of zoom or display resolution.
 export function viewport(w,h,width,height,zoom=1,cx=w/2,cy=h/2) {
@@ -42,7 +59,10 @@ export async function previewCapture(door,grid) {
   function initialize(app,source) {
     const {width:w,height:h}=source;
     const scale=h/frame.height;
-    app.element.querySelector("[data-map-size]").textContent=w+" × "+h+" px";
+    const orientation=previewOrientation(w,h,frame.rotation);
+    const {width:vw,height:vh,sides,sideways}=orientation;
+    const cameraAt=(...args)=>viewport(vw,vh,...args);
+    app.element.querySelector("[data-map-size]").textContent=vw+" × "+vh+" px";
     const view=mountPreview(app.element,"[data-map-preview]",w,h);
     view.style.width="100%";
     view.style.height="36vh";
@@ -55,6 +75,8 @@ export async function previewCapture(door,grid) {
     const ctx=view.getContext("2d");
     const form=view.closest("form") ?? app.form;
     const {thickness,offset,sampling}=form.elements;
+    sampling.options[1].textContent="A · "+sides[0];
+    sampling.options[2].textContent="B · "+sides[1];
     thickness.max=Math.ceil((h-2)/scale);
     // Keep numeric controls usable even when an invalid entry needs resetting.
     form.noValidate=true;
@@ -70,6 +92,9 @@ export async function previewCapture(door,grid) {
       ctx.translate(width/2,height/2);
       ctx.scale(camera.scale,camera.scale);
       ctx.translate(-camera.x,-camera.y);
+      ctx.translate(vw/2,vh/2);
+      ctx.rotate(orientation.angle);
+      ctx.translate(-w/2,-h/2);
       ctx.imageSmoothingEnabled=camera.scale<1;
       ctx.drawImage(buffer,0,0);
       if (tab==="original") {
@@ -85,17 +110,17 @@ export async function previewCapture(door,grid) {
       const ratio=Math.min(2,window.devicePixelRatio||1);
       view.width=Math.round(width*ratio);
       view.height=Math.round(height*ratio);
-      camera=viewport(w,h,width,height,zoom,camera?.x,camera?.y);
+      camera=cameraAt(width,height,zoom,camera?.x,camera?.y);
       draw();
     }
-    camera=viewport(w,h,width,height);
+    camera=cameraAt(width,height);
     function magnify(next,px=width/2,py=height/2) {
       if (anchor || pan) return;
       next=Math.max(1,Math.min(16,next));
       const focus=camera.point(px,py);
       const scale=camera.scale*next/zoom;
       zoom=next;
-      camera=viewport(w,h,width,height,zoom,focus.x-(px-width/2)/scale,focus.y-(py-height/2)/scale);
+      camera=cameraAt(width,height,zoom,focus.x-(px-width/2)/scale,focus.y-(py-height/2)/scale);
       readout.textContent=Math.round(zoom*100)+"%";
       draw();
     }
@@ -132,7 +157,7 @@ export async function previewCapture(door,grid) {
       const describe=i=>result.periods[i] ? "repeats every "+Math.round(result.periods[i]/scale)+" px" :
         result.offsets[i] ? "matched strip" : "mirrored";
       status.textContent=result.missing ? "Incomplete floor sample. Some original pixels remain. Try the other side or a smaller mask." :
-        "A (above) · "+describe(0)+"   /   B (below) · "+describe(1);
+        "A ("+sides[0]+") · "+describe(0)+"   /   B ("+sides[1]+") · "+describe(1);
       show();
     }
     function adjust(reset=false) {
@@ -157,7 +182,7 @@ export async function previewCapture(door,grid) {
     form.querySelector("[data-map-reset]").addEventListener("click",reset);
     const rawPoint=e=>{
       const p=local(e);
-      return camera.point(p.x,p.y);
+      return orientation.local(camera.point(p.x,p.y));
     };
     function selection(e) {
       const p=rawPoint(e);
@@ -195,14 +220,14 @@ export async function previewCapture(door,grid) {
       if (pointer!==undefined && e.pointerId!==pointer) return;
       if (pan) {
         const p=local(e),c=pan.camera;
-        camera=viewport(w,h,width,height,zoom,c.x+(pan.start.x-p.x)/c.scale,c.y+(pan.start.y-p.y)/c.scale);
+        camera=cameraAt(width,height,zoom,c.x+(pan.start.x-p.x)/c.scale,c.y+(pan.start.y-p.y)/c.scale);
         return draw();
       }
       if (anchor) return draw(selection(e));
       if (tab==="original") {
         const hit=maskEdge(mask,rawPoint(e),5/camera.scale);
         view.style.cursor=e.shiftKey ? "grab" : !hit ? "crosshair" :
-          hit==="top" || hit==="bottom" ? "ns-resize" : "ew-resize";
+          (hit==="top" || hit==="bottom")!==sideways ? "ns-resize" : "ew-resize";
       }
     });
     function cancelDrag(e) {
@@ -235,7 +260,7 @@ export async function previewCapture(door,grid) {
   try {
     const content=document.createElement("div");
     content.innerHTML=`<p data-map-error role="alert" hidden></p><section data-map-controls>
-        <p>Door aligned horizontally · <span data-map-size>Capturing…</span> · Preview only</p>
+        <p>Map preview · <span data-map-size>Capturing…</span> · Preview only</p>
         <div style="display:flex;gap:4px;flex-wrap:wrap">
         ${Object.entries({original:"Original",wall:"Extracted wall",floor:"Reconstructed floor",composite:"Composite"})
           .map(([key,title])=>`<button style="flex:1" type="button" data-map-tab="${key}">${title}</button>`).join("")}</div>

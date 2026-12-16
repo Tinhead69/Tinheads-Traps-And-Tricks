@@ -2,7 +2,15 @@ import assert from "node:assert/strict";
 
 // Exercise the actual dialog listeners at the size of the reported capture.
 globalThis.Hooks={on(){},off(){}};
-const {previewCapture}=await import("../Scripts/map-capture.mjs");
+const {previewCapture,previewOrientation}=await import("../Scripts/map-capture.mjs");
+for (const direction of [1,-1]) {
+  const layout=previewOrientation(150,660,direction*Math.PI/2);
+  assert.deepEqual([layout.width,layout.height],[660,150]);
+  assert.deepEqual(layout.local({x:330,y:75}),{x:75,y:330});
+  assert.equal(layout.sides[0],direction===1?"right":"left");
+  assert.equal(layout.local({x:300,y:75}).y,330+direction*30);
+}
+assert.deepEqual(previewOrientation(150,660,Math.PI).local({x:10,y:20}),{x:140,y:640});
 const source={width:200,height:440,data:new Uint8ClampedArray(200*440*4).fill(255)};
 const mesh={visible:true,renderable:true,texture:{valid:true},alpha:1};
 const copy={copyFrom(){}};
@@ -29,7 +37,7 @@ globalThis.window={devicePixelRatio:2};
 globalThis.ResizeObserver=class {observe(){} disconnect(){disconnected=true;}};
 globalThis.ImageData=class {};
 const context={
-  setTransform(){},clearRect(){},translate(){},scale(){},drawImage(){},strokeRect(){},putImageData(){}
+  setTransform(){},clearRect(){},translate(){},rotate(){},scale(){},drawImage(){},strokeRect(){},putImageData(){}
 };
 class Control {
   constructor(dataset={}) {this.dataset=dataset;}
@@ -53,7 +61,7 @@ const zoom=new Control(),reset=new Control(),thickness=new Control(),offset=new 
 const tabs=["original","wall","floor","composite"].map(mapTab=>new Control({mapTab}));
 const buttons=[2,0].map(zoomFactor=>new Control({zoomFactor}));
 const form={
-  elements:{thickness,offset,sampling:Object.assign(new Control(),{value:"auto"})},
+  elements:{thickness,offset,sampling:Object.assign(new Control(),{value:"auto",options:[{},{},{}]})},
   reportValidity:()=>true,
   querySelector:key=>({"[data-map-preview]":host,"[data-map-zoom]":zoom,"[data-map-reset]":reset}[key]??{}),
   querySelectorAll:key=>key==="[data-map-tab]"?tabs:buttons
@@ -94,4 +102,15 @@ async function wait({render}) {
 globalThis.foundry={applications:{api:{DialogV2:{wait}}}};
 await previewCapture({width:200,x:0,y:0,rotation:0,elevation:0},100);
 assert.ok(disconnected);
+Object.assign(source,{width:150,height:660,data:new Uint8ClampedArray(150*660*4).fill(255)});
+foundry.applications.api.DialogV2.wait=async ({render})=>{
+  render({}, {element:form});
+  assert.equal(form.elements.sampling.options[1].textContent,"A · right");
+  assert.deepEqual(outline,[-75,-30,150,60]);
+  // At 600/660 scale, 10 screen pixels moves the right edge by 11 scene pixels.
+  view.fire("pointerdown",{clientX:327,clientY:220});
+  view.fire("pointerup",{clientX:337,clientY:220});
+  assert.deepEqual(outline,[-75,-41,150,71]);
+};
+await previewCapture({width:150,x:0,y:0,rotation:Math.PI/2,elevation:0},150);
 console.log("Preview zoom, pan, mask precision, tab switching, cancellation and cleanup passed");

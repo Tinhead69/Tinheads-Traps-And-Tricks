@@ -31,29 +31,32 @@ function available(wall,level) {
   return wall.door===CONST.WALL_DOOR_TYPES.SECRET && (!levels.length || levels.includes(level));
 }
 
-function selectDoor(scene,level,title) {
+export function selectDoor(scene,level,title) {
   const doors=[...scene.walls].filter(w=>available(w,level));
   if (!doors.length) throw new Error("No secret doors on this level. Add one with Foundry’s Walls tools first.");
-  ui.notifications.info(title+" · Click a highlighted secret door. Escape or right-click cancels.");
+  ui.notifications.info(title+" · Right-drag to pan, scroll to zoom, left-click a highlighted secret door. Escape cancels.");
   const stage=canvas.stage;
+  const view=canvas.app.view;
   const overlay=stage.addChild(new PIXI.Graphics());
   overlay.zIndex=Number.MAX_SAFE_INTEGER;
-  overlay.eventMode="static";
-  overlay.cursor="crosshair";
-  overlay.hitArea=canvas.dimensions.rect;
+  // Let Foundry receive native pan and zoom gestures through the highlights.
+  overlay.eventMode="none";
   stage.sortChildren();
   return new Promise(resolve=>{
+    const listeners=new AbortController();
+    const options={capture:true,signal:listeners.signal};
     const finish=wall=>{
-      window.removeEventListener("keydown",key,true);
+      listeners.abort();
       Hooks.off("canvasTearDown",tearDown);
+      Hooks.off("canvasPan",pan);
       if (!overlay.destroyed) overlay.destroy();
       resolve(wall);
     };
     const tearDown=Hooks.on("canvasTearDown",()=>finish(null));
     const key=e=>{
-      if (e.key==="Escape") { e.stopImmediatePropagation(); finish(null); }
+      if (e.key==="Escape") { e.preventDefault(); e.stopImmediatePropagation(); finish(null); }
     };
-    window.addEventListener("keydown",key,true);
+    window.addEventListener("keydown",key,options);
     const draw=hovered=>{
       overlay.clear();
       for (const wall of doors) {
@@ -62,15 +65,24 @@ function selectDoor(scene,level,title) {
           .moveTo(x,y).lineTo(x2,y2);
       }
     };
-    const hit=e=>nearestDoor(doors,e.getLocalPosition(stage),12/stage.scale.x);
-    overlay.on("pointermove",e=>draw(hit(e)));
-    overlay.on("pointerdown",e=>{
-      e.stopPropagation();
-      if (e.button===2) return finish(null);
-      if (e.button!==0) return;
+    const hit=e=>nearestDoor(doors,canvas.canvasCoordinatesFromClient({x:e.clientX,y:e.clientY}),12/stage.scale.x);
+    const move=e=>draw(hit(e));
+    const pan=Hooks.on("canvasPan",()=>draw());
+    const suppressMenu=e=>{
+      if (e.target!==view) return;
+      e.preventDefault();
+      e.stopImmediatePropagation();
+    };
+    const down=e=>{
+      if (e.button!==0 || e.pointerType==="touch" && !e.isPrimary) return;
+      e.preventDefault();
+      e.stopImmediatePropagation();
       const wall=hit(e);
       if (wall) finish(wall);
-    });
+    };
+    view.addEventListener("pointermove",move,options);
+    view.addEventListener("pointerdown",down,options);
+    window.addEventListener("contextmenu",suppressMenu,options);
     draw();
   });
 }
