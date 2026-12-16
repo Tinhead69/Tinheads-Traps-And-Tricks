@@ -1,5 +1,5 @@
 // Coordinates are local to the straightened capture. Right and bottom are exclusive.
-export function reconstruct({width:w,height:h,data}, {left,right,top,bottom}, mode="auto") {
+export function reconstruct({width:w,height:h,data}, {left,right,top,bottom}, mode="auto", rotation=0) {
   if (![left,right,top,bottom].every(Number.isInteger) || left<0 || right>w || left>=right
     || top<0 || bottom>h || top>=bottom || data.length!==4*w*h)
     throw new Error("Adjust the selection to fit inside the captured artwork.");
@@ -60,6 +60,56 @@ export function reconstruct({width:w,height:h,data}, {left,right,top,bottom}, mo
     }
     return null;
   }
+  // Straightening a diagonal door turns scene-aligned paving into a pattern
+  // that repeats across columns AND rows. Search along both original axes.
+  function diagonalRepeat(edge,sign,depth) {
+    const x=Math.cos(rotation), y=Math.sin(rotation);
+    if (Math.min(Math.abs(x),Math.abs(y))<1e-6 || depth<16) return null;
+    const fill=mode==="auto" ? Math.ceil(size/2) : size;
+    const step=Math.max(1,Math.ceil((right-left)/40));
+    let best=null;
+    for (const slope of [-x/y,y/x]) {
+      for (let dy=4;dy<=depth/2;dy++) {
+        const dx=Math.round(sign*dy*slope);
+        if (!dx) continue;
+        const copies=Math.ceil(fill/dy)+1;
+        if (left+copies*dx<0 || right+copies*dx>w || copies*dy>depth) continue;
+        const jump=(dx+sign*dy*w)*4;
+        // Score across the entire donor area, including a second copy of
+        // each row to reject isolated trim, shadows and missing artwork.
+        const rows=Math.min(depth-dy,64);
+        let error=0,sum=0,squares=0,n=0,worst=0;
+        // First score the floor bordering the opening. Then check the actual
+        // shifted donor pixels against one more repeat, including the ends.
+        for (let k=0;k<rows+fill;k++) {
+          let rowError=0,count=0;
+          const distance=k-rows+1;
+          const cycles=Math.ceil(distance/dy);
+          const off=k<rows ? (edge+sign*k)*w :
+            (edge+sign*(cycles*dy-distance))*w+cycles*dx;
+          for (let u=left;u<right;u+=step) {
+            const i=4*(off+u),j=i+jump;
+            if (!data[i+3] || !data[j+3]) continue;
+            const value=(data[i]+2*data[i+1]+data[i+2])/4;
+            sum+=value;
+            squares+=value*value;
+            rowError+=(data[i]-data[j])**2+(data[i+1]-data[j+1])**2+(data[i+2]-data[j+2])**2;
+            count++;
+          }
+          if (count<0.95*Math.ceil((right-left)/step)) { worst=Infinity; break; }
+          worst=Math.max(worst,rowError/(3*count));
+          error+=rowError;
+          n+=count;
+        }
+        if (!n || !Number.isFinite(worst)) continue;
+        const variance=squares/n-(sum/n)**2;
+        const score=error/(3*n);
+        if (variance<9 || score>Math.min(144,variance*0.35) || worst>Math.max(144,9*score)) continue;
+        if (!best || score<best.score) best={dx,period:dy,score};
+      }
+    }
+    return best;
+  }
   // Estimate grout direction from local brightness gradients. Along a joint
   // the brightness is nearly constant, so dx/dy = -Ix*Iy / Ix² in aggregate.
   function jointSlopes(edge,sign,depth) {
@@ -69,7 +119,7 @@ export function reconstruct({width:w,height:h,data}, {left,right,top,bottom}, mo
       let xx=0,xy=0,yy=0;
       for (let k=1;k<Math.min(depth-1,9);k++) {
         const y=edge+sign*k;
-        for (let u=Math.max(left+1,x-5);u<=Math.min(right-2,x+5);u++) {
+        for (let u=Math.max(1,x-5);u<=Math.min(w-2,x+5);u++) {
           const i=4*(y*w+u);
           if (!data[i+3] || !data[i-1] || !data[i+7] || !data[i+3-w*4] || !data[i+3+w*4]) continue;
           const gx=luma(i+4)-luma(i-4), gy=luma(i+4*w)-luma(i-4*w);
@@ -85,11 +135,11 @@ export function reconstruct({width:w,height:h,data}, {left,right,top,bottom}, mo
   function sample(sign,depth) {
     if (!depth) return null;
     const edge=sign<0 ? top-1 : bottom;
-    const repeat=detectRepeat(edge,sign,depth);
+    const repeat=detectRepeat(edge,sign,depth) ?? diagonalRepeat(edge,sign,depth);
     if (repeat) {
-      const {period}=repeat;
+      const {period,dx=0}=repeat;
       // Wrap donor rows when the missing wall spans several whole tiles.
-      return {period,shift:period*Math.ceil(size/period),row(y) {
+      return {period,dx,shift:period*Math.ceil(size/period),row(y) {
         return y+sign*period*Math.ceil(Math.abs(y-edge)/period);
       }};
     }
@@ -102,9 +152,13 @@ export function reconstruct({width:w,height:h,data}, {left,right,top,bottom}, mo
     }};
   }
   function donor(side,x,y,row) {
+    if (side.dx) {
+      const u=x+side.dx*(Math.abs(row-y)/side.period);
+      return u>=0 && u<w ? 4*(row*w+u) : -1;
+    }
     const slope=side.slopes?.[x-left] ?? 0;
     const u=x+Math.round(slope*Math.max(-16,Math.min(16,row-y)));
-    return 4*(row*w+(u>=left && u<right ? u : x));
+    return 4*(row*w+(u>=0 && u<w ? u : x));
   }
   const a=sample(-1,top), b=sample(1,h-bottom);
   if ((!a && !b) || (mode==="a" && !a) || (mode==="b" && !b))
@@ -135,5 +189,6 @@ export function reconstruct({width:w,height:h,data}, {left,right,top,bottom}, mo
     const i=(y*w+left)*4;
     composite.set(wall.subarray(i,i+4*(right-left)),i);
   }
-  return {wall,floor,composite,missing,offsets:[a?.shift,b?.shift],periods:[a?.period,b?.period]};
+  return {wall,floor,composite,missing,offsets:[a?.shift,b?.shift],periods:[a?.period,b?.period],
+    lateral:[a?.dx??0,b?.dx??0]};
 }

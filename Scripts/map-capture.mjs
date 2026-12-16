@@ -63,7 +63,8 @@ export function captureFrame(door,grid,mode="auto",custom=0) {
   // Project small corrections. A forced perpendicular override must still
   // produce a usable full-length crop.
   const width=mode==="auto" ? Math.max(1,Math.round(door.width*Math.cos(door.rotation-rotation))) : door.width;
-  return {...door,width,height:4*grid+thickness,rotation,thickness};
+  // Two squares beyond each end as well as on both sides of the wall.
+  return {...door,width:width+4*grid,height:4*grid+thickness,rotation,thickness,padding:2*grid};
 }
 
 export async function previewCapture(door,grid) {
@@ -188,12 +189,13 @@ export async function previewCapture(door,grid) {
     }
     function update(next) {
       mask=next;
-      result=reconstruct(source,mask,sampling.value);
+      result=reconstruct(source,mask,sampling.value,frame.rotation);
       const {left,top,right,bottom}=mask;
       const sx=frame.width/w;
       outline.clear().lineStyle(2/canvas.stage.scale.x,0xffaf38)
         .drawRect((left-w/2)*sx,(top-h/2)/scale,(right-left)*sx,(bottom-top)/scale);
-      const describe=i=>result.periods[i] ? "repeats every "+Math.round(result.periods[i]/scale)+" px" :
+      const describe=i=>result.lateral[i] ? "diagonal repeat" :
+        result.periods[i] ? "repeats every "+Math.round(result.periods[i]/scale)+" px" :
         "nearby floor";
       status.textContent=result.missing ? "Incomplete floor sample. Some original pixels remain. Try the other side or a smaller mask." :
         "A ("+sides[0]+") · "+describe(0)+"   /   B ("+sides[1]+") · "+describe(1);
@@ -203,7 +205,8 @@ export async function previewCapture(door,grid) {
       if (!form.reportValidity()) return;
       const size=Math.max(1,Math.min(h-2,Math.round(thickness.valueAsNumber*scale)));
       const top=Math.max(1,Math.min(h-size-1,Math.round((h-size)/2+offset.valueAsNumber*scale)));
-      update({left:reset?0:mask.left,right:reset?w:mask.right,top,bottom:top+size});
+      const margin=Math.min(Math.floor((w-1)/2),Math.round(frame.padding*w/frame.width));
+      update({left:reset?margin:mask.left,right:reset?w-margin:mask.right,top,bottom:top+size});
       offset.value=Number(((top+size/2-h/2)/scale).toFixed(3));
     }
     function reset() {
@@ -218,7 +221,7 @@ export async function previewCapture(door,grid) {
       try {
         const next=captureFrame(door,grid,alignment.value,customAngle.valueAsNumber);
         const image=readArtwork(next);
-        const prev=mask, oldW=w, oldH=h;
+        const prev=mask, oldW=w, oldH=h, oldFrame=frame;
         source=image;
         frame=next;
         ({width:w,height:h}=source);
@@ -229,8 +232,10 @@ export async function previewCapture(door,grid) {
         buffer.height=h;
         describeFrame();
         camera=cameraAt(width,height,zoom);
-        const left=clamp(Math.round(prev.left*w/oldW),w-1);
-        const right=Math.max(left+1,clamp(Math.round(prev.right*w/oldW),w));
+        // Retain the mask's insets from the door ends in scene pixels.
+        const inset=n=>Math.round((n*oldFrame.width/oldW-oldFrame.padding+frame.padding)*w/frame.width);
+        const left=clamp(inset(prev.left),w-1);
+        const right=Math.max(left+1,clamp(w-inset(oldW-prev.right),w));
         const top=Math.max(1,clamp(Math.round(prev.top*h/oldH),h-2));
         const bottom=Math.max(top+1,clamp(Math.round(prev.bottom*h/oldH),h-1));
         thickness.value=Math.max(1,Math.round((bottom-top)/scale));

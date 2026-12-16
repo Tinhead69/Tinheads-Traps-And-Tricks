@@ -33,14 +33,34 @@ for (const [coords,rotation] of [
 ]) {
   const door=Object.freeze(pivotFrame(coords,1,-30));
   const frame=captureFrame(door,150);
-  assert.deepEqual(frame,{...door,width:300,rotation,height:660,thickness:60});
+  assert.deepEqual(frame,{...door,width:900,rotation,height:660,thickness:60,padding:300});
   assert.equal(frame.x,(coords[0]+coords[2])/2);
   assert.equal(frame.y,(coords[1]+coords[3])/2);
 }
 const diagonalFrame=captureFrame(pivotFrame([0,0,500,500],1,0),100);
 assert.equal(diagonalFrame.height,440);
-assert.equal(diagonalFrame.width,707);
+assert.equal(diagonalFrame.width,1107);
 const radians=d=>d*Math.PI/180;
+// A scene-axis tile repeat crosses both x and y in the straightened image.
+{
+  const rotation=radians(69.3);
+  const {width,height,padding}=captureFrame({rotation,width:291},150);
+  assert.deepEqual([width,height,padding],[891,660,300]);
+  const mask={left:300,right:591,top:300,bottom:360};
+  const expected=new Uint8ClampedArray(width*height*4);
+  for(let y=0;y<height;y++) for(let x=0;x<width;x++) {
+    // The two repeat vectors are (53,20) and (-20,53).
+    const a=(53*x+20*y)%3209,b=(53*y-20*x+3209*10)%3209;
+    const v=a<220 || b<220 ? 15 : 80+(a%23);
+    expected.set([v,v,v,255],4*(y*width+x));
+  }
+  const data=expected.slice();
+  for(let y=mask.top;y<mask.bottom;y++) data.fill(0,4*(y*width+mask.left),4*(y*width+mask.right));
+  const result=reconstruct({width,height,data},mask,"auto",rotation);
+  assert.ok(result.lateral.every(Boolean));
+  assert.ok(result.floor.every((v,i)=>v===expected[i]));
+  assert.ok(result.composite.every((v,i)=>v===data[i]));
+}
 for(const [input,expected] of [[0.57,0],[3,0],[3.01,3.01],[22.5,22.5],[42,45],[44.3,45],
   [48,45],[48.01,48.01],[88.5,90],[135.8,135],[-44,-45],[-133,-135],[179,180]]) {
   const door=Object.freeze({rotation:radians(input),width:300,x:100,y:200});

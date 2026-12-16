@@ -1,5 +1,9 @@
 # Trap Animator · 15 December 2026
 
+## v0.6.1.6 · Wider floor analysis
+
+Map Capture includes two squares beyond each end and on each side of the initial door mask. A 291 × 60 door at 69.3° on a 150 px grid should display 891 × 660. Confirm the orange selection covers just the door, including after Reset mask. Check for diagonal repeats on the reconstructed floor. If no repeat is confirmed the tool still uses nearby floor. Check both manual floor choices and zoom on a live scene.
+
 ## v0.6.1.5 · Grid-aligned Map Capture
 
 Automatic capture snaps within 3° of any multiple of 45° and follows other angles exactly. Test a 300 px door with a 3 px rise on a 150 px grid (300 × 660), 44.3° (45°), and 22.5° (unchanged). Diagonals are horizontal in the editor. Check the rotated scene outline, reversed endpoints, detected and capture angles, and switches between Automatic, Follow door exactly, Horizontal, Vertical and Custom angle. This remains preview only. The separate Pivot Wall tool and Foundry wall coordinates are unchanged.

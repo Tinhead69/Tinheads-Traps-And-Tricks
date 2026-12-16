@@ -11,7 +11,7 @@ for (const direction of [1,-1]) {
   assert.equal(layout.local({x:300,y:75}).y,330+direction*30);
 }
 assert.deepEqual(previewOrientation(150,660,Math.PI).local({x:10,y:20}),{x:140,y:640});
-const source={width:200,height:440,data:new Uint8ClampedArray(200*440*4).fill(255)};
+const source={width:600,height:440,data:new Uint8ClampedArray(600*440*4).fill(255)};
 const mesh={visible:true,renderable:true,texture:{valid:true},alpha:1};
 const copy={copyFrom(){}};
 let outline,disconnected=false,captureAngle,highlight;
@@ -73,7 +73,7 @@ const form={
 async function wait({render}) {
   render({}, {element:form});
   assert.deepEqual(outline,[-100,-20,200,40]);
-  assert.deepEqual(guide,[0,220,200,220]);
+  assert.deepEqual(guide,[200,220,400,220]);
   assert.equal(view.width,1200);
   const drag=(x,y,x2,y2,props={})=>{
     view.fire("pointerdown",{clientX:x,clientY:y,...props});
@@ -86,7 +86,7 @@ async function wait({render}) {
   assert.equal(offset.valueAsNumber,-0.5);
   thickness.fire("change");
   assert.deepEqual(outline,[-100,-21,200,41]);
-  assert.deepEqual(guide,[0,219.5,200,219.5]);
+  assert.deepEqual(guide,[200,219.5,400,219.5]);
   buttons[0].fire("click");
   drag(240,160,360,280);
   assert.deepEqual(outline,[-30,-30,60,60]);
@@ -108,26 +108,26 @@ async function wait({render}) {
 globalThis.foundry={applications:{api:{DialogV2:{wait}}}};
 await previewCapture({width:200,x:0,y:0,rotation:0,elevation:0},100);
 assert.ok(disconnected);
-Object.assign(source,{width:150,height:660,data:new Uint8ClampedArray(150*660*4).fill(255)});
+Object.assign(source,{width:750,height:660,data:new Uint8ClampedArray(750*660*4).fill(255)});
 foundry.applications.api.DialogV2.wait=async ({render})=>{
   render({}, {element:form});
   assert.equal(form.elements.sampling.options[1].textContent,"A · right");
   assert.deepEqual(outline,[-75,-30,150,60]);
-  // At 600/660 scale, 10 screen pixels moves the right edge by 11 scene pixels.
-  view.fire("pointerdown",{clientX:327,clientY:220});
-  view.fire("pointerup",{clientX:337,clientY:220});
+  // The tall preview fits 750 scene pixels into 440 screen pixels.
+  view.fire("pointerdown",{clientX:318,clientY:220});
+  view.fire("pointerup",{clientX:324.45,clientY:220});
   assert.deepEqual(outline,[-75,-41,150,71]);
-  assert.deepEqual(guide,[0,324.5,150,324.5]);
+  assert.deepEqual(guide,[300,324.5,450,324.5]);
 };
 await previewCapture({width:Math.hypot(150,3),x:0,y:0,rotation:Math.atan2(150,3),elevation:0},150);
 assert.equal(captureAngle,-Math.PI/2);
 assert.equal(highlight.rotation,Math.PI/2);
-Object.assign(source,{width:300,height:660,data:new Uint8ClampedArray(300*660*4).fill(255)});
+Object.assign(source,{width:900,height:660,data:new Uint8ClampedArray(900*660*4).fill(255)});
 foundry.applications.api.DialogV2.wait=async ({render})=>{
   render({}, {element:form});
   assert.equal(form.elements.sampling.options[1].textContent,"A · above");
   assert.deepEqual(outline,[-150,-30,300,60]);
-  assert.deepEqual(guide,[0,330,300,330]);
+  assert.deepEqual(guide,[300,330,600,330]);
 };
 await previewCapture({width:Math.hypot(300,3),x:150,y:1.5,rotation:Math.atan2(3,300),elevation:0},150);
 assert.ok(captureAngle===0);
