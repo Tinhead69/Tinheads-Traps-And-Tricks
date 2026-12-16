@@ -123,6 +123,10 @@ export async function saveSnapshot(placeable, tile) {
 }
 
 function renderSnapshot(placeable, frame) {
+  return encodeSnapshot(captureArtwork(frame,placeable));
+}
+
+export function captureArtwork(frame,placeable = null) {
   const { primary, app } = canvas;
   const scale = Math.min(1, MAX_IMAGE_EDGE / Math.max(frame.width, frame.height));
   const width = Math.max(1, Math.round(frame.width * scale));
@@ -142,7 +146,7 @@ function renderSnapshot(placeable, frame) {
       .filter(({ document, occluded }) => !document.hidden && !occluded)
       .map(({ mesh }) => mesh));
     const meshes = primary.children;
-    const triggerIndex = meshes.indexOf(placeable.mesh);
+    const triggerIndex = placeable ? meshes.indexOf(placeable.mesh) : -1;
     for (const [index, mesh] of meshes.entries()) {
       const isTileArtwork = tileMeshes.has(mesh) && (mesh.elevation < frame.elevation
         || (mesh.elevation === frame.elevation && (triggerIndex >= 0 ? index <= triggerIndex : mesh.sort <= frame.sort)));
@@ -163,17 +167,18 @@ function renderSnapshot(placeable, frame) {
     if (!artwork.children.length) throw new Error("There is no visible scene or tile artwork to capture.");
     const renderer = app.renderer;
     renderer.render(artwork, { renderTexture: target, transform, clear: true });
-    const image = renderer.extract.canvas(target);
-    return new Promise((resolve, reject) => {
-      image.toBlob((blob) => {
-        if (blob) resolve(blob);
-        else reject(new Error("Foundry could not encode the trap base image."));
-      }, "image/png");
-    });
+    return renderer.extract.canvas(target);
   } finally {
     target.destroy(true);
     artwork.destroy({ children: true });
   }
+}
+
+export function encodeSnapshot(image) {
+  return new Promise((resolve,reject)=>image.toBlob(blob=>{
+    if (blob) resolve(blob);
+    else reject(new Error("Foundry could not encode the captured artwork."));
+  },"image/png"));
 }
 
 export async function openFloorPit(tile, spikes = false, cover = "") {

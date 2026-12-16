@@ -6,6 +6,7 @@ import { proposeTrap, registerTrap } from "./trap-management.mjs";
 import { FLOOR_PIT, openFloorPit, sceneDocumentById } from "./tile-snapshot.mjs";
 import { fillCoverChoices, releaseCover, validateCover } from "./pit-cover.mjs";
 import "./trap-creation.mjs";
+import "./pivot-wall.mjs";
 import "./trap-markers.mjs";
 import { migrateSpellGlyphs, postSpellTrap, spellTrapPayload } from "./spell-trap.mjs";
 import { SLIDING_WALL, closeSlidingWall } from "./sliding-wall.mjs";

@@ -1,5 +1,11 @@
 # Trap Animator · 15 December 2026
 
+## Local update · v0.6.0 · 16 December 2026
+
+Test **Tiles → Map Capture · Preview** first. Select a highlighted secret door. The capture straightens the wall and samples two grid squares on either side of the initial mask. Drag on Original to replace the rectangular mask or adjust its thickness and offset in scene pixels. Compare Extracted wall, Reconstructed floor and Composite. A and B refer to the preview orientation. Try a repeating floor, a blank floor and a doorway between unlike rooms. Check that closing leaves no outline, uploaded file or document change. The preview is in memory only and is separate from the earlier pivot experiment below.
+
+Test **Tiles → Create Trick · Pivot Wall** with an existing secret door. Check the orange capture outline, preview, both rotation directions and removal. Open and close as GM while watching from a player client. Verify that the closed texture aligns with the background for horizontal, vertical and diagonal doors, and reload with the door open. The original map stays in place. Only the native door animation and module configuration should change. No new collision geometry, floor replacement, token transport or additional triggers.
+
 ## Resume with v0.5.11 · 16 December 2026
 
 All seven automated suites passed. Verify the public reaction text in Foundry. A completed move should say that the character dives out of the way of the moving wall. A failed save should say that the character was unable to react to the closing wall. Staying in place after a successful save should display neither sentence.
