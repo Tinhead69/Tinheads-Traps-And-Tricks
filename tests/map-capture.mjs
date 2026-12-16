@@ -78,6 +78,21 @@ const black=[0,0,0,255], white=[255,255,255,255];
 const rooms=make((x,y)=>inside(x,y)?stone:y<40?black:white);
 assert.deepEqual(reconstruct(rooms,rect).periods,[undefined,undefined]);
 const pixel=(r,y)=>[...r.floor.slice(4*(width*y+6),4*(width*y+6)+4)];
+const joined=reconstruct(rooms,rect);
+for(let y=40;y<50;y++) assert.deepEqual(pixel(joined,y),y<45?black:white);
+// A displaced mask between dissimilar floors must follow the selection,
+// including when only one side has a strong repeat.
+for (const bottom of [32,33]) {
+  const mask={...rect,top:20,bottom};
+  const material=(x,y)=>y<20 ? paving(x,y) : [170+y%9,20,x*3,255];
+  const mixed=make((x,y)=>x>=3&&x<17&&y>=20&&y<bottom ? stone : material(x,y));
+  const automatic=reconstruct(mixed,mask);
+  const sideA=reconstruct(mixed,mask,"a"),sideB=reconstruct(mixed,mask,"b");
+  for(let y=20;y<bottom;y++) {
+    assert.deepEqual(pixel(automatic,y),pixel(y<26+(bottom%2)?sideA:sideB,y));
+  }
+  assert.deepEqual(automatic.composite,mixed.data);
+}
 assert.deepEqual(pixel(reconstruct(rooms,rect,"a"),45),black);
 assert.deepEqual(pixel(reconstruct(rooms,rect,"b"),45),white);
 const edge=make((x,y)=>y<40?[0,0,0,0]:y<50?stone:white);

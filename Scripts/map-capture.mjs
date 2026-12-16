@@ -101,6 +101,17 @@ export async function previewCapture(door,grid) {
         ctx.lineWidth=1.5/camera.scale;
         ctx.strokeStyle="#ffaf38";
         ctx.strokeRect(rect.left,rect.top,rect.right-rect.left,rect.bottom-rect.top);
+        if (sampling.value==="auto") {
+          const centre=(rect.top+rect.bottom)/2;
+          ctx.save();
+          ctx.lineWidth=1/camera.scale;
+          ctx.setLineDash([5/camera.scale,4/camera.scale]);
+          ctx.beginPath();
+          ctx.moveTo(rect.left,centre);
+          ctx.lineTo(rect.right,centre);
+          ctx.stroke();
+          ctx.restore();
+        }
       }
     }
     function resize() {
@@ -274,7 +285,7 @@ export async function previewCapture(door,grid) {
         <p class="hint">Scroll to zoom. Shift-drag or middle-drag to pan. On Original, draw a mask or drag an orange edge to resize it.</p>
         <div class="form-group"><label>Thickness (scene px)</label><input required type="number" name="thickness" min="1"></div>
         <div class="form-group"><label>Offset (scene px)</label><input required type="number" name="offset" step="any"></div>
-        <div class="form-group"><label>Floor source</label><select name="sampling"><option value="auto">Automatic</option><option value="a">A · Above</option><option value="b">B · Below</option></select></div>
+        <div class="form-group"><label>Floor source</label><select name="sampling"><option value="auto">Automatic · Meet at centre</option><option value="a">A · Above</option><option value="b">B · Below</option></select></div>
         <p data-map-status role="status" class="hint"></p>
         <button type="button" data-map-reset>Reset mask</button></section>`;
     function render(event,app) {

@@ -36,7 +36,9 @@ globalThis.canvas={
 globalThis.window={devicePixelRatio:2};
 globalThis.ResizeObserver=class {observe(){} disconnect(){disconnected=true;}};
 globalThis.ImageData=class {};
+let guide;
 const context={
+  save(){},restore(){},setLineDash(){},beginPath(){},moveTo(x,y){guide=[x,y];},lineTo(x,y){guide.push(x,y);},stroke(){},
   setTransform(){},clearRect(){},translate(){},rotate(){},scale(){},drawImage(){},strokeRect(){},putImageData(){}
 };
 class Control {
@@ -69,6 +71,7 @@ const form={
 async function wait({render}) {
   render({}, {element:form});
   assert.deepEqual(outline,[-100,-20,200,40]);
+  assert.deepEqual(guide,[0,220,200,220]);
   assert.equal(view.width,1200);
   const drag=(x,y,x2,y2,props={})=>{
     view.fire("pointerdown",{clientX:x,clientY:y,...props});
@@ -81,6 +84,7 @@ async function wait({render}) {
   assert.equal(offset.valueAsNumber,-0.5);
   thickness.fire("change");
   assert.deepEqual(outline,[-100,-21,200,41]);
+  assert.deepEqual(guide,[0,219.5,200,219.5]);
   buttons[0].fire("click");
   drag(240,160,360,280);
   assert.deepEqual(outline,[-30,-30,60,60]);
@@ -111,6 +115,7 @@ foundry.applications.api.DialogV2.wait=async ({render})=>{
   view.fire("pointerdown",{clientX:327,clientY:220});
   view.fire("pointerup",{clientX:337,clientY:220});
   assert.deepEqual(outline,[-75,-41,150,71]);
+  assert.deepEqual(guide,[0,324.5,150,324.5]);
 };
 await previewCapture({width:150,x:0,y:0,rotation:Math.PI/2,elevation:0},150);
 console.log("Preview zoom, pan, mask precision, tab switching, cancellation and cleanup passed");

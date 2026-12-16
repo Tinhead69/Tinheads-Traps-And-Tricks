@@ -1,5 +1,9 @@
 # Trap Animator · 15 December 2026
 
+## v0.6.1.3 · Floor join at the door centre
+
+Automatic reconstruction extends floors A and B to the centre of the selected wall thickness. Check the dashed guide on Original, then inspect Reconstructed floor. Move or resize the mask and verify the join follows it on both horizontal and vertical doors. Manual A and B still use a single source. An odd extra pixel goes to A. A transparent sample falls back to the other side in Automatic mode.
+
 ## v0.6.1.2 · Scene navigation and preview orientation
 
 The preview follows the nearest cardinal map orientation. Check the 150 × 660 sample displays as 660 × 150, with left/right floor labels and edge dragging matching the scene.

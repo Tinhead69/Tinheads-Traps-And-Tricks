@@ -39,7 +39,7 @@ export function reconstruct({width:w,height:h,data}, {left,right,top,bottom}, mo
       const score=scores[period];
       if (score>threshold || score>=scores[period-1] || score>(scores[period+1]??Infinity)) continue;
       if (period*2<=limit && scores[period*2]>baseline*0.65) continue;
-      return {period,score};
+      return {period};
     }
     return null;
   }
@@ -50,9 +50,9 @@ export function reconstruct({width:w,height:h,data}, {left,right,top,bottom}, mo
     const edge=sign<0 ? top-1 : bottom;
     const repeat=detectRepeat(edge,sign,depth);
     if (repeat) {
-      const {period,score}=repeat;
+      const {period}=repeat;
       // Wrap donor rows when the missing wall spans several whole tiles.
-      return {period,best:score,shift:period*Math.ceil(size/period),row(y) {
+      return {period,shift:period*Math.ceil(size/period),row(y) {
         return y+sign*period*Math.ceil(Math.abs(y-edge)/period);
       }};
     }
@@ -79,7 +79,7 @@ export function reconstruct({width:w,height:h,data}, {left,right,top,bottom}, mo
     }
     // Short or irregular samples use reflection to keep the nearest seam continuous.
     const matched=best<=18;
-    return {best,shift:matched?shift:0,row(y) {
+    return {shift:matched?shift:0,row(y) {
       if (matched) return y+sign*shift;
       const k=(Math.abs(y-edge)-1)%(2*depth);
       return edge+sign*Math.min(k,2*depth-1-k);
@@ -88,13 +88,14 @@ export function reconstruct({width:w,height:h,data}, {left,right,top,bottom}, mo
   const a=sample(-1,top), b=sample(1,h-bottom);
   if ((!a && !b) || (mode==="a" && !a) || (mode==="b" && !b))
     throw new Error("Leave some floor outside the mask on the selected side.");
+  // Split across the thickness of the actual mask, even after it is moved.
+  // An odd extra pixel belongs to A. Identical predictions join seamlessly.
+  const split=Math.ceil((top+bottom)/2);
   let missing=0;
   for (let y=top;y<bottom;y++) {
     const start=(w*y+left)*4, end=(w*y+right)*4;
     wall.set(data.subarray(start,end),start);
-    const t=(y-top+0.5)/size;
-    const weight=mode==="a" || !b ? 0 : mode==="b" || !a ? 1 :
-      a.best+8<b.best ? 0 : b.best+8<a.best ? 1 : t*t*(3-2*t);
+    const preferA=mode==="a" || (mode!=="b" && y<split);
     const da=((a?.row(y)??0)-y)*w*4, db=((b?.row(y)??0)-y)*w*4;
     for (let i=start;i<end;i+=4) {
       const validA=a && data[i+da+3], validB=b && data[i+db+3];
@@ -102,8 +103,8 @@ export function reconstruct({width:w,height:h,data}, {left,right,top,bottom}, mo
         missing++;
         continue;
       }
-      const mix=!validA ? 1 : !validB ? 0 : weight;
-      for (let k=i;k<i+4;k++) floor[k]=data[k+da]*(1-mix)+data[k+db]*mix;
+      const offset=validA && (preferA || !validB) ? da : db;
+      for (let k=i;k<i+4;k++) floor[k]=data[k+offset];
     }
   }
   // Binary mask: replace selected pixels exactly, including source alpha.
