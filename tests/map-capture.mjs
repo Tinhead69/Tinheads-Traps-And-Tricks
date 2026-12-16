@@ -15,12 +15,23 @@ assert.deepEqual([view.width,view.height],[200,440]);
 assert.notEqual(mountPreview(root,"[data-map-preview]",200,440),view);
 assert.throws(()=>mountPreview(root,"[missing]",200,440),/container/);
 globalThis.Hooks={on(){}};
-const {captureFrame}=await import("../Scripts/map-capture.mjs");
+const {captureFrame,viewport,maskEdge}=await import("../Scripts/map-capture.mjs");
+const fit=viewport(200,440,600,330);
+assert.deepEqual(fit.point(225,0),{x:0,y:0});
+assert.deepEqual(fit.point(375,330),{x:200,y:440});
+const detail=viewport(200,440,600,330,8,80,250);
+assert.deepEqual(detail.point(300,165),{x:80,y:250});
+assert.deepEqual(detail.point(360,105),{x:90,y:240});
+assert.deepEqual(viewport(200,440,600,330,8,-100,999).point(0,330),{x:0,y:440});
+assert.deepEqual(viewport(200,440,600,330,1,0,0).point(300,165),{x:100,y:220});
 
 const door={width:410,x:300,y:250,rotation:Math.PI/4,elevation:-30};
 assert.deepEqual(captureFrame(door,100),{...door,height:440,thickness:40});
 const width=20,height=90;
 const rect={left:3,top:40,right:17,bottom:50};
+assert.equal(maskEdge(rect,{x:8,y:40.5},1),"top");
+assert.equal(maskEdge(rect,{x:17,y:48},1),"right");
+assert.equal(maskEdge(rect,{x:8,y:45},1),undefined);
 function make(color) {
   const data=new Uint8ClampedArray(width*height*4);
   for(let y=0;y<height;y++) for(let x=0;x<width;x++)
@@ -38,8 +49,34 @@ assert.deepEqual(output.wall,make((x,y)=>inside(x,y)?stone:[0,0,0,0]).data);
 assert.deepEqual(output.composite,before);
 assert.deepEqual(original.data,before);
 assert.deepEqual(output.offsets,[12,12]);
+assert.deepEqual(output.periods,[12,12]);
+// A wall wider than either donor area, staggered rows and narrow grout lines.
+const wide={left:0,right:width,top:25,bottom:65};
+const paving=(x,y)=>y%6===0 || (x+Math.floor(y/6)*4)%8===0 ? [10,10,10,255] : [90,120,150,255];
+const tiled=make((x,y)=>y>=25 && y<65?stone:paving(x,y));
+const repaired=reconstruct(tiled,wide);
+assert.deepEqual(repaired.periods,[12,12]);
+assert.deepEqual(repaired.floor,make(paving).data);
+// Thin grout used to disappear when the detector skipped every second row.
+for (const [depth,periods] of [[200,[2,4,5,8,10,12,16,20,25,40,50,64,80,100]],
+  [300,[10,20,25,40,50,75,100,125,150]]]) {
+  const size=depth/5, bottom=depth+size, h=bottom+depth;
+  for (const period of periods) {
+    const pixels=new Uint8ClampedArray(200*h*4).fill(255);
+    for (let y=0;y<h;y++) for (let i=y*800+2;i<(y+1)*800;i+=4)
+      pixels[i]=y%period===0 ? 0 : 150;
+    const data=pixels.slice();
+    data.fill(255,depth*800,bottom*800);
+    const result=reconstruct({data,width:200,height:h},{left:0,right:200,top:depth,bottom});
+    assert.deepEqual(result.periods,[period,period]);
+    assert.ok(result.floor.every((value,i)=>value===pixels[i]),"Grout alignment at "+period);
+  }
+}
+const noise=make((x,y)=>[(x*71+y*y*29)%251,(x*y*33+y)%241,(y*101+x*x)%251,255]);
+assert.deepEqual(reconstruct(noise,rect).periods,[undefined,undefined]);
 const black=[0,0,0,255], white=[255,255,255,255];
 const rooms=make((x,y)=>inside(x,y)?stone:y<40?black:white);
+assert.deepEqual(reconstruct(rooms,rect).periods,[undefined,undefined]);
 const pixel=(r,y)=>[...r.floor.slice(4*(width*y+6),4*(width*y+6)+4)];
 assert.deepEqual(pixel(reconstruct(rooms,rect,"a"),45),black);
 assert.deepEqual(pixel(reconstruct(rooms,rect,"b"),45),white);

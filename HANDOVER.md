@@ -1,5 +1,9 @@
 # Trap Animator · 15 December 2026
 
+## v0.6.1.1 · Zoom and floor repeats
+
+In Map Capture, use the wheel or −/+ to zoom up to 16× the fitted view. Shift-drag or middle-drag to pan. Drag an orange edge on Original to resize the mask. Compare the same area across tabs and use Fit to reset the view. Check both floor samples for repeat distances in scene pixels. The detector looks perpendicular to the wall and needs at least two visible cycles per side to confirm a repeat. Test a staggered floor, a plain floor and a doorway separating different textures in Foundry.
+
 ## v0.6.1 · Preview display fix
 
 Foundry removed the inline canvas from the v0.6.0 preview. Both preview dialogs now create the canvas after rendering. Test the 200 × 440 capture, drag a mask, switch tabs and reopen the dialog. Verify the separate pivot preview too.
