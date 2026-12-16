@@ -1,5 +1,5 @@
 import {captureArtwork} from "./tile-snapshot.mjs";
-import {trapDialog} from "./trap-dialog.mjs";
+import {mountPreview,trapDialog} from "./trap-dialog.mjs";
 import {reconstruct} from "./floor-reconstruction.mjs";
 
 export function captureFrame(door,grid) {
@@ -10,11 +10,6 @@ export function captureFrame(door,grid) {
 
 export async function previewCapture(door,grid) {
   const frame=captureFrame(door,grid);
-  const image=captureArtwork(frame);
-  const {width:w,height:h}=image;
-  if (h<3) throw new Error("The door is too long for a usable floor sample.");
-  const source=image.getContext("2d").getImageData(0,0,w,h);
-  const scale=h/frame.height;
   const outline=canvas.stage.addChild(new PIXI.Graphics());
   outline.eventMode="none";
   outline.zIndex=Number.MAX_SAFE_INTEGER;
@@ -23,20 +18,21 @@ export async function previewCapture(door,grid) {
   canvas.stage.sortChildren();
   let dialog;
   const teardown=Hooks.on("canvasTearDown",()=>dialog?.close());
-  function render(_event,app) {
-    dialog=app;
-    const view=app.element.querySelector("[data-map-preview]");
+  function initialize(app,source) {
+    const {width:w,height:h}=source;
+    const scale=h/frame.height;
+    app.element.querySelector("[data-map-size]").textContent=w+" × "+h+" px";
+    const view=mountPreview(app.element,"[data-map-preview]",w,h);
     const ctx=view.getContext("2d");
-    const form=view.closest("form");
+    const form=view.closest("form") ?? app.form;
     const {thickness,offset,sampling}=form.elements;
+    thickness.max=Math.ceil((h-2)/scale);
     // Keep numeric controls usable even when an invalid entry needs resetting.
     form.noValidate=true;
     const status=form.querySelector("[data-map-status]");
     const tabs=[...form.querySelectorAll("[data-map-tab]")];
     const clamp=(v,max)=>Math.max(0,Math.min(max,v));
     let tab="original", mask, result, anchor;
-    view.width=w;
-    view.height=h;
     function show() {
       for (const button of tabs) {
         const active=button.dataset.mapTab===tab;
@@ -115,21 +111,38 @@ export async function previewCapture(door,grid) {
     reset();
   }
   try {
-    await foundry.applications.api.DialogV2.wait({
-      ...trapDialog(650),window:{title:"Map Capture · Secret door preview"},modal:false,rejectClose:false,
-      content:`<p>Door aligned horizontally · ${w} × ${h} px · Preview only</p>
+    const content=document.createElement("div");
+    content.innerHTML=`<p data-map-error role="alert" hidden></p><section data-map-controls>
+        <p>Door aligned horizontally · <span data-map-size>Capturing…</span> · Preview only</p>
         <div style="display:flex;gap:4px;flex-wrap:wrap">
         ${Object.entries({original:"Original",wall:"Extracted wall",floor:"Reconstructed floor",composite:"Composite"})
           .map(([key,title])=>`<button style="flex:1" type="button" data-map-tab="${key}">${title}</button>`).join("")}</div>
-        <div style="display:grid;place-items:center;background:repeating-conic-gradient(#303238 0 25%,#44474e 0 50%) 0 0/20px 20px">
-          <canvas data-map-preview style="width:auto;height:auto;max-width:100%;max-height:42vh;touch-action:none"></canvas>
-        </div>
+        <div data-map-preview style="display:grid;place-items:center;background:repeating-conic-gradient(#303238 0 25%,#44474e 0 50%) 0 0/20px 20px"></div>
         <p class="hint">Drag a rectangle on Original to isolate the wall. Include its shadow if you want it removed from the floor.</p>
-        <div class="form-group"><label>Thickness (scene px)</label><input required type="number" name="thickness" min="1" max="${Math.ceil((h-2)/scale)}"></div>
+        <div class="form-group"><label>Thickness (scene px)</label><input required type="number" name="thickness" min="1"></div>
         <div class="form-group"><label>Offset (scene px)</label><input required type="number" name="offset" step="1"></div>
         <div class="form-group"><label>Floor source</label><select name="sampling"><option value="auto">Automatic</option><option value="a">A · Above</option><option value="b">B · Below</option></select></div>
         <p data-map-status role="status" class="hint"></p>
-        <button type="button" data-map-reset>Reset mask</button>`,
+        <button type="button" data-map-reset>Reset mask</button></section>`;
+    function render(event,app) {
+      dialog=app ?? event.currentTarget;
+      try {
+        const image=captureArtwork(frame);
+        if (image.height<3) throw new Error("The door is too long for a usable floor sample.");
+        const source=image.getContext("2d").getImageData(0,0,image.width,image.height);
+        initialize(dialog,source);
+      } catch (error) {
+        console.error("Trap Animator | Map capture preview",error);
+        const message="Could not preview the selected door. "+error.message;
+        const alert=dialog?.element?.querySelector("[data-map-error]");
+        if (!alert) return ui.notifications.error(message);
+        dialog.element.querySelector("[data-map-controls]").hidden=true;
+        alert.textContent=message;
+        alert.hidden=false;
+      }
+    }
+    await foundry.applications.api.DialogV2.wait({
+      ...trapDialog(650),window:{title:"Map Capture · Secret door preview"},modal:false,rejectClose:false,content,
       render,buttons:[{action:"close",label:"Close preview"}]
     });
   } finally {

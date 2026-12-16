@@ -1,5 +1,5 @@
 import { captureArtwork, encodeSnapshot } from "./tile-snapshot.mjs";
-import { trapDialog } from "./trap-dialog.mjs";
+import { mountPreview, trapDialog } from "./trap-dialog.mjs";
 import { previewCapture } from "./map-capture.mjs";
 
 const ID="trap-animator";
@@ -115,7 +115,7 @@ async function configure(wall,scene,level) {
     assertCurrent();
     cancelAnimationFrame(animation);
     const values=read(form);
-    const view=form.querySelector("[data-pivot-view]");
+    const view=form.querySelector("[data-pivot-view] canvas");
     const ctx=view.getContext("2d");
     ctx.clearRect(0,0,view.width,view.height);
     outline.clear();
@@ -151,11 +151,12 @@ async function configure(wall,scene,level) {
         <div class="form-group"><label>Direction</label><select name="direction"><option value="1">Clockwise</option>
           <option value="-1" ${previous?.direction===-1?"selected":""}>Anticlockwise</option></select></div>
         <div class="form-group"><label>Duration (seconds)</label><input type="number" min="0.1" step="0.1" required name="seconds" value="${(previous?.duration ?? 3000)/1000}"></div>
-        <canvas data-pivot-view width="352" height="186" style="width:100%;height:auto;background:#24252a;border-radius:4px"></canvas>
+        <div data-pivot-view style="display:grid;place-items:center;background:#24252a;border-radius:4px"></div>
         <button type="button" data-pivot-preview>Preview opening and closing</button>
         <p class="hint">The orange outline marks the capture area. The original map remains visible beneath the swivel. Open and close the secret door normally as GM.</p>`,
       render:(_event,app)=>{
         dialog=app;
+        mountPreview(app.element,"[data-pivot-view]",352,186);
         const button=app.element.querySelector("[data-pivot-preview]");
         const form=button.form;
         const refresh=play=>{

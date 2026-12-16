@@ -1,5 +1,19 @@
 import assert from "node:assert/strict";
 import {reconstruct} from "../Scripts/floor-reconstruction.mjs";
+import {mountPreview} from "../Scripts/trap-dialog.mjs";
+// v14 leaves the container but removes inline canvases. Re-rendering must
+// replace the old drawing surface so listeners never accumulate.
+const host={
+  ownerDocument:{createElement(tag){assert.equal(tag,"canvas");return {style:{},getContext:type=>type};}},
+  replaceChildren(child){this.child=child;}
+};
+const root={querySelector:selector=>selector==="[data-map-preview]" ? host : null};
+const view=mountPreview(root,"[data-map-preview]",200,440);
+assert.equal(host.child,view);
+assert.equal(view.getContext("2d"),"2d");
+assert.deepEqual([view.width,view.height],[200,440]);
+assert.notEqual(mountPreview(root,"[data-map-preview]",200,440),view);
+assert.throws(()=>mountPreview(root,"[missing]",200,440),/container/);
 globalThis.Hooks={on(){}};
 const {captureFrame}=await import("../Scripts/map-capture.mjs");
 

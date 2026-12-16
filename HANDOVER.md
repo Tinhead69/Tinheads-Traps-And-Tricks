@@ -1,5 +1,9 @@
 # Trap Animator · 15 December 2026
 
+## v0.6.1 · Preview display fix
+
+Foundry removed the inline canvas from the v0.6.0 preview. Both preview dialogs now create the canvas after rendering. Test the 200 × 440 capture, drag a mask, switch tabs and reopen the dialog. Verify the separate pivot preview too.
+
 ## Local update · v0.6.0 · 16 December 2026
 
 Test **Tiles → Map Capture · Preview** first. Select a highlighted secret door. The capture straightens the wall and samples two grid squares on either side of the initial mask. Drag on Original to replace the rectangular mask or adjust its thickness and offset in scene pixels. Compare Extracted wall, Reconstructed floor and Composite. A and B refer to the preview orientation. Try a repeating floor, a blank floor and a doorway between unlike rooms. Check that closing leaves no outline, uploaded file or document change. The preview is in memory only and is separate from the earlier pivot experiment below.
