@@ -39,12 +39,49 @@ export function reconstruct({width:w,height:h,data}, {left,right,top,bottom}, mo
       const score=scores[period];
       if (score>threshold || score>=scores[period-1] || score>(scores[period+1]??Infinity)) continue;
       if (period*2<=limit && scores[period*2]>baseline*0.65) continue;
-      return {period};
+      // A good average can hide a single dark rail. Verify the rows we
+      // would actually copy against the next full cycle on this side.
+      let consistent=true;
+      for (let k=0;k<Math.min(size,period);k++) {
+        const y=edge+sign*(period-1-k);
+        let error=0,count=0;
+        for (let x=left;x<right;x+=stepX) {
+          const i=4*(w*y+x),j=i+4*w*sign*period;
+          if (!data[i+3] || !data[j+3]) continue;
+          error+=(data[i]-data[j])**2+(data[i+1]-data[j+1])**2+(data[i+2]-data[j+2])**2;
+          count++;
+        }
+        if (!count || Math.sqrt(error/(3*count))>Math.max(12,score*3)) {
+          consistent=false;
+          break;
+        }
+      }
+      if (consistent) return {period};
     }
     return null;
   }
-  // Compare strips at different offsets along the wall normal. A whole number
-  // of paving repeats should match both seams, even if the grid is unrelated.
+  // Estimate grout direction from local brightness gradients. Along a joint
+  // the brightness is nearly constant, so dx/dy = -Ix*Iy / Ix² in aggregate.
+  function jointSlopes(edge,sign,depth) {
+    const slopes=new Float32Array(right-left);
+    const luma=i=>0.25*data[i]+0.5*data[i+1]+0.25*data[i+2];
+    for (let x=left;x<right;x++) {
+      let xx=0,xy=0,yy=0;
+      for (let k=1;k<Math.min(depth-1,9);k++) {
+        const y=edge+sign*k;
+        for (let u=Math.max(left+1,x-5);u<=Math.min(right-2,x+5);u++) {
+          const i=4*(y*w+u);
+          if (!data[i+3] || !data[i-1] || !data[i+7] || !data[i+3-w*4] || !data[i+3+w*4]) continue;
+          const gx=luma(i+4)-luma(i-4), gy=luma(i+4*w)-luma(i-4*w);
+          xx+=gx*gx; xy+=gx*gy; yy+=gy*gy;
+        }
+      }
+      // Ignore weak, conflicting or nearly horizontal features.
+      if (xx>200 && xy*xy>0.45*xx*yy && Math.abs(xy)<=xx)
+        slopes[x-left]=-xy/xx;
+    }
+    return slopes;
+  }
   function sample(sign,depth) {
     if (!depth) return null;
     const edge=sign<0 ? top-1 : bottom;
@@ -56,34 +93,18 @@ export function reconstruct({width:w,height:h,data}, {left,right,top,bottom}, mo
         return y+sign*period*Math.ceil(Math.abs(y-edge)/period);
       }};
     }
-    const stride=Math.max(1,Math.ceil((right-left)/48));
-    let best=Infinity, shift=0;
-    const band=Math.min(12,Math.max(1,Math.floor(depth/6)));
-    for (let d=size;d<=depth-band;d++) {
-      let error=0,count=0;
-      for (let k=0;k<band;k++) {
-        for (const y of [edge+sign*k,edge-sign*(size+1+k)]) {
-          const other=y+sign*d;
-          if (y<0 || y>=h || other<0 || other>=h || (other>=top && other<bottom)) continue;
-          for (let x=left;x<right;x+=stride) {
-            const i=4*(y*w+x), j=4*(other*w+x);
-            if (!data[i+3]) continue;
-            error+=data[j+3] ? Math.abs(data[i]-data[j])+Math.abs(data[i+1]-data[j+1])
-              +Math.abs(data[i+2]-data[j+2]) : 765;
-            count+=3;
-          }
-        }
-      }
-      if (count && error/count<best) { best=error/count; shift=d; }
-      if (best===0) break;
-    }
-    // Short or irregular samples use reflection to keep the nearest seam continuous.
-    const matched=best<=18;
-    return {shift:matched?shift:0,row(y) {
-      if (matched) return y+sign*shift;
-      const k=(Math.abs(y-edge)-1)%(2*depth);
-      return edge+sign*Math.min(k,2*depth-1-k);
+    // A similar colour elsewhere can be another wall. Without a confirmed
+    // repeat stay close to this side of the mask and never score against B.
+    const reach=Math.min(depth,32);
+    return {shift:0,slopes:jointSlopes(edge,sign,depth),row(y) {
+      const k=(Math.abs(y-edge)-1)%(2*reach);
+      return edge+sign*Math.min(k,2*reach-1-k);
     }};
+  }
+  function donor(side,x,y,row) {
+    const slope=side.slopes?.[x-left] ?? 0;
+    const u=x+Math.round(slope*Math.max(-16,Math.min(16,row-y)));
+    return 4*(row*w+(u>=left && u<right ? u : x));
   }
   const a=sample(-1,top), b=sample(1,h-bottom);
   if ((!a && !b) || (mode==="a" && !a) || (mode==="b" && !b))
@@ -96,15 +117,16 @@ export function reconstruct({width:w,height:h,data}, {left,right,top,bottom}, mo
     const start=(w*y+left)*4, end=(w*y+right)*4;
     wall.set(data.subarray(start,end),start);
     const preferA=mode==="a" || (mode!=="b" && y<split);
-    const da=((a?.row(y)??0)-y)*w*4, db=((b?.row(y)??0)-y)*w*4;
-    for (let i=start;i<end;i+=4) {
-      const validA=a && data[i+da+3], validB=b && data[i+db+3];
-      if ((!validA && !validB) || (mode==="a" && !validA) || (mode==="b" && !validB)) {
+    const first=preferA ? a : b, second=preferA ? b : a;
+    const row=first?.row(y), fallback=second?.row(y);
+    for (let i=start,x=left;i<end;i+=4,x++) {
+      let j=first ? donor(first,x,y,row) : -1;
+      if ((j<0 || !data[j+3]) && mode==="auto" && second) j=donor(second,x,y,fallback);
+      if (j<0 || !data[j+3]) {
         missing++;
         continue;
       }
-      const offset=validA && (preferA || !validB) ? da : db;
-      for (let k=i;k<i+4;k++) floor[k]=data[k+offset];
+      for (let k=0;k<4;k++) floor[i+k]=data[j+k];
     }
   }
   // Binary mask: replace selected pixels exactly, including source alpha.

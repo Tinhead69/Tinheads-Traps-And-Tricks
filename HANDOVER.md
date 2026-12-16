@@ -1,5 +1,9 @@
 # Trap Animator · 15 December 2026
 
+## v0.6.1.4 · Mixed paving
+
+Retest the 304 × 660 capture with thickness 29 and offset 0.5. Check that the straight slabs above and curved cobbles below reach the centre without a copied rail. Confirmed repeats are checked row by row. Irregular floors use the adjoining artwork, with local direction estimated for angled joints. The result is an approximation for curved paving. The reported map still needs a live Foundry check.
+
 ## v0.6.1.3 · Floor join at the door centre
 
 Automatic reconstruction extends floors A and B to the centre of the selected wall thickness. Check the dashed guide on Original, then inspect Reconstructed floor. Move or resize the mask and verify the join follows it on both horizontal and vertical doors. Manual A and B still use a single source. An odd extra pixel goes to A. A transparent sample falls back to the other side in Automatic mode.

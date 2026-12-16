@@ -95,6 +95,31 @@ for (const bottom of [32,33]) {
 }
 assert.deepEqual(pixel(reconstruct(rooms,rect,"a"),45),black);
 assert.deepEqual(pixel(reconstruct(rooms,rect,"b"),45),white);
+// A second rail inside a superficially matching donor strip must not
+// reappear in the doorway. Use the reported mask and capture dimensions.
+{
+  const width=304,height=660,top=316,bottom=345;
+  const data=new Uint8ClampedArray(width*height*4);
+  const rail=[5,9,17,255];
+  for (let y=0;y<height;y++) for (let x=0;x<width;x++) {
+    const c=y<top ? 35 : 48;
+    const value=c+(x*13+y*y*17+x*y)%11;
+    const isRail=(y>=top && y<bottom) || y===top-22 || y===bottom+20;
+    data.set(isRail ? rail : [value,value,value,255],4*(y*width+x));
+  }
+  const fixed=reconstruct({width,height,data},{top,bottom,left:0,right:width});
+  for (let y=top;y<bottom;y++) for (let x=0;x<width;x++) {
+    const value=fixed.floor[4*(y*width+x)];
+    assert.ok(y<331 ? value>=35 && value<=45 : value>=48 && value<=58);
+  }
+}
+// The diagonal grout line continues into the opening rather than doubling back.
+const diagonal=make((x,y)=>inside(x,y)?stone:y>=50?white:x===y-31?black:[80,80,80,255]);
+const extended=reconstruct(diagonal,rect);
+for (let y=40;y<44;y++) {
+  const i=4*(y*width+y-31);
+  assert.equal(extended.floor[i],0);
+}
 const edge=make((x,y)=>y<40?[0,0,0,0]:y<50?stone:white);
 assert.equal(reconstruct(edge,rect,"a").missing,140);
 assert.deepEqual(pixel(reconstruct(edge,rect),42),white);

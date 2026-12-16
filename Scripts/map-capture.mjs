@@ -166,7 +166,7 @@ export async function previewCapture(door,grid) {
       outline.clear().lineStyle(2/canvas.stage.scale.x,0xffaf38)
         .drawRect((left-w/2)*sx,(top-h/2)/scale,(right-left)*sx,(bottom-top)/scale);
       const describe=i=>result.periods[i] ? "repeats every "+Math.round(result.periods[i]/scale)+" px" :
-        result.offsets[i] ? "matched strip" : "mirrored";
+        "nearby floor";
       status.textContent=result.missing ? "Incomplete floor sample. Some original pixels remain. Try the other side or a smaller mask." :
         "A ("+sides[0]+") · "+describe(0)+"   /   B ("+sides[1]+") · "+describe(1);
       show();
