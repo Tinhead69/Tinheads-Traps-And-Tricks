@@ -1,7 +1,7 @@
 import { positiveInteger, requestTrapSave } from "./trap-saves.mjs";
 
 const ID = "trap-animator";
-const BLACK_TEXTURE = `modules/${ID}/art/pit.svg`;
+const BLACK_TEXTURE = `modules/${ID}/art/pit-depth.svg`;
 const opening = new Set();
 const animations = new Set();
 

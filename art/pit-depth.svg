@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512">
+  <defs>
+    <radialGradient id="depth" cx=".5" cy=".6" r=".75">
+      <stop stop-color="#020305"/>
+      <stop offset="1" stop-color="#101216"/>
+    </radialGradient>
+  </defs>
+  <path fill="url(#depth)" d="M0 0h512v512H0z"/>
+</svg>

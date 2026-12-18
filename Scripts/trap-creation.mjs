@@ -81,6 +81,7 @@ async function createTrap() {
     if (!canvas.ready || canvas.scene !== scene || canvas.level !== level) return;
   }
   const { tile } = await createTrapDocuments(scene, bounds, type, level, settings);
+  if (!tile) return;
   tile.object?.control({ releaseOthers: true });
   ui.notifications.info("Trap created. Entering its region sends the GM a confirmation card.");
 }
@@ -271,7 +272,14 @@ export async function createTrapDocuments(scene, bounds, type, level = null, set
     if (behavior === FLOOR_PIT) {
       if (!tile.object) throw new Error("Foundry could not display the new trap tile.");
       await tile.object.draw();
-      await saveSnapshot(tile.object, tile);
+      const {previewPitCapture} = await import("./pit-map-capture.mjs");
+      const {tileFrame} = await import("./tile-snapshot.mjs");
+      const capture = await previewPitCapture(tile.object,tile,tileFrame(tile));
+      if (!capture) {
+        await tile.delete();
+        return null;
+      }
+      await saveSnapshot(tile.object,tile,capture);
       if (settings.pitCover?.startsWith("new:")) {
         settings.pitCover = await createPitSurfaces(tile,level,settings.pitCover.slice(4));
       } else if (settings.pitCover) validateCover(tile, settings.pitCover);

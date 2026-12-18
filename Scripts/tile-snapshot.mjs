@@ -1,8 +1,9 @@
+import { pitMode, pitPanels, pitFragments, pitPoint } from "./pit-motion.mjs";
 const ID = "trap-animator";
 export const FLOOR_PIT = `${ID}.floorPit`;
 const FLAG = "baseSnapshot";
 const OPEN = "pitOpen";
-const PIT_TEXTURE = `modules/${ID}/art/pit.svg`;
+const PIT_TEXTURE = `modules/${ID}/art/pit-depth.svg`;
 const SPIKES_TEXTURE = `modules/${ID}/art/pit-spikes.svg`;
 const MAX_IMAGE_EDGE = 2048;
 const editing = new WeakSet();
@@ -52,7 +53,10 @@ Hooks.on("renderTileHUD", (hud, html) => {
         const {resetTrap} = await import("./trap-management.mjs");
         await resetTrap(tile);
       } else {
-        await saveSnapshot(hud.object, tile);
+        const {previewPitCapture} = await import("./pit-map-capture.mjs");
+        const capture = await previewPitCapture(hud.object, tile, tileFrame(tile));
+        if (!capture) return;
+        await saveSnapshot(hud.object, tile, capture);
         ui.notifications.info("Trap Animator saved the base image.");
       }
     } catch (error) {
@@ -87,7 +91,7 @@ Hooks.on("updateTile", (tile, changes) => {
   else if (open || changes.flags?.[ID]?.[FLAG]) drawOpenPit(tile, !!open);
 });
 
-function tileFrame(tile) {
+export function tileFrame(tile) {
   const { x, y } = tile.shape.center;
   return {
     x, y,
@@ -103,7 +107,7 @@ function matchesFrame(tile, frame) {
   return Object.entries(tileFrame(tile)).every(([key, value]) => frame?.[key] === value);
 }
 
-export async function saveSnapshot(placeable, tile) {
+export async function saveSnapshot(placeable, tile, capture = null) {
   if (!canvas.ready || canvas.scene !== tile.parent || placeable?.document !== tile) {
     throw new Error("Open the trap’s scene before capturing its base image.");
   }
@@ -113,13 +117,15 @@ export async function saveSnapshot(placeable, tile) {
     throw new Error("The trap tile needs a positive width and height.");
   }
 
-  const blob = await renderSnapshot(placeable, frame);
+  if (capture && !matchesFrame(tile, capture.frame)) throw new Error("The trap moved during preview. Capture it again.");
+  const blob = capture ? await encodeSnapshot(capture.image) : await renderSnapshot(placeable, frame);
   const file = new File([blob], `${tile.id}-${foundry.utils.randomID()}.png`, { type: "image/png" });
   const FilePicker = foundry.applications.apps.FilePicker.implementation;
   const result = await FilePicker.uploadPersistent(ID, "", file, {}, { notify: false });
   if (!result?.path) throw new Error("Foundry could not save the trap base image.");
   if (!matchesFrame(tile, frame)) throw new Error("The trap tile moved during capture. Capture it again.");
-  await tile.setFlag(ID, FLAG, { src: result.path, levelId, frame });
+  const motion=pitMode(capture?.motion ?? tile.getFlag(ID,FLAG)?.motion);
+  await tile.setFlag(ID, FLAG, { src: result.path, levelId, frame, motion });
 }
 
 function renderSnapshot(placeable, frame) {
@@ -200,7 +206,7 @@ function clearPit(id) {
   const pit = pits.get(id);
   if (!pit) return;
   pits.delete(id);
-  for (const mesh of [pit.cover, pit.spikes, pit.hole]) {
+  for (const mesh of [...(pit.transient ?? []), pit.spikes, pit.hole]) {
     if (mesh && !mesh.destroyed) mesh.destroy();
   }
 }
@@ -225,18 +231,7 @@ async function drawOpenPit(tile, animate = false) {
     if (spikes?.valid) pit.spikes = addPitMesh(primary, spikes, saved.frame, 2);
     if (!cover?.valid) return;
 
-    const { x, y, width, rotation } = saved.frame;
-    const panel = pit.cover = addPitMesh(primary, cover, saved.frame, 3);
-    panel.anchor.set(0, 0.5);
-    panel.position.set(x - width / 2 * Math.cos(rotation), y - width / 2 * Math.sin(rotation));
-    try {
-      await foundry.canvas.animation.CanvasAnimation.animate([
-        { parent: panel.scale, attribute: "x", to: 0.001 }
-      ], { duration: 450, easing: foundry.canvas.animation.CanvasAnimation.easeInOutCosine });
-    } finally {
-      if (!panel.destroyed) panel.destroy();
-      pit.cover = undefined;
-    }
+    await animateCapturedCover(primary,pit,cover,saved.frame,pitMode(saved.motion));
   } catch (error) {
     if (!pit.hole && pits.get(tile.id) === pit) clearPit(tile.id);
     console.error("Trap Animator | Floor pit display failed", error);
@@ -260,5 +255,66 @@ function addPitMesh(primary, texture, frame, zIndex = 1) {
   } catch (error) {
     mesh.destroy();
     throw error;
+  }
+}
+
+
+// Project each captured panel around its hinge. Crumbling uses a mask over
+// the stationary artwork, with the same fragment geometry as the preview.
+async function animateCapturedCover(primary,pit,texture,frame,mode) {
+  const meshes=pit.transient=[];
+  const textures=[];
+  let mask;
+  const state={progress:0};
+  try {
+    let redraw;
+    if (mode==="crumble") {
+      const panel=addPitMesh(primary,texture,frame,3);
+      meshes.push(panel);
+      mask=new PIXI.Graphics();
+      mask.eventMode="none";
+      primary.addChild(mask);
+      meshes.push(mask);
+      panel.mask=mask;
+      redraw=()=>{
+        if (mask.destroyed) return;
+        mask.clear().beginFill(0xffffff);
+        for (const triangle of pitFragments(state.progress))
+          mask.drawPolygon(triangle.flatMap(([u,v])=>pitPoint(frame,u,v)));
+        mask.endFill();
+      };
+    } else {
+      const panels=pitPanels(mode,0);
+      for (const {source:s} of panels) {
+        const f=texture.frame;
+        const part=new PIXI.Texture(texture.baseTexture,new PIXI.Rectangle(
+          f.x+s.x*f.width,f.y+s.y*f.height,s.w*f.width,s.h*f.height));
+        textures.push(part);
+        meshes.push(addPitMesh(primary,part,frame,3));
+      }
+      redraw=()=>{
+        const panels=pitPanels(mode,state.progress);
+        for (const [i,{dest:d}] of panels.entries()) {
+          const mesh=meshes[i];
+          if (mesh.destroyed) continue;
+          const [x,y]=pitPoint(frame,d.x+d.w/2,d.y+d.h/2);
+          mesh.visible=d.w>0 && d.h>0;
+          if (!mesh.visible) continue;
+          mesh.resize(frame.width*d.w,frame.height*d.h);
+          mesh.position.set(x,y);
+        }
+      };
+    }
+    redraw();
+    await foundry.canvas.animation.CanvasAnimation.animate([
+      {parent:state,attribute:"progress",to:1}
+    ],{duration:450,easing:foundry.canvas.animation.CanvasAnimation.easeInOutCosine,ontick:redraw});
+  } finally {
+    for (const mesh of meshes) if (!mesh.destroyed) {
+      mesh.mask=null;
+      mesh.destroy();
+    }
+    for (const part of textures) part.destroy(false);
+    if (pit.transient===meshes) pit.transient=[];
   }
 }

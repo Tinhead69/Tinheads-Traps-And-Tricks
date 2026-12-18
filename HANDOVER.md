@@ -1,3 +1,13 @@
+# Trap Animator - v0.6.3
+
+## Pit map capture
+
+Pit placement opens the capture preview after drawing the footprint. Choose a hinge on any edge, opposing hinges or crumble. The selected style is saved with the capture. The opening reveals a dark interior without a decorative rim. The HUD also offers recapture. Physical pit regions and fall handling remain unchanged.
+
+Run `node --test tests/*.mjs`. Live verification remains outstanding in Foundry v14. Test all styles, rotated and rectangular pits, cancellation, reset, reload, player clients and lower-floor pits.
+
+## Earlier checkpoints
+
 # Trap Animator · 15 December 2026
 
 ## v0.6.2 · Secret door pivot

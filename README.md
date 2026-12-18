@@ -8,6 +8,10 @@ Trap Animator adds **Floor Pit**, **Dart Wall**, and **Poison Gas** to Foundry�
 2. Extract the ZIP into your Foundry user data directory’s `Data/modules` folder. The manifest should end up at `Data/modules/trap-animator/module.json`.
 3. Restart Foundry if it was running. Launch your world and enable **Trap Animator** under **Game Settings → Manage Modules**.
 
+## Pit map capture (0.6.3)
+
+After drawing a pit, review its captured floor in the placement preview. Choose a hinge on the left, right, top or bottom, two opposing hinges, or Crumble. Use Closed, Open and Play preview to inspect the opening, then save or cancel. The same preview is available through **Capture Trap Base** and **Recapture Trap Base** on the tile HUD. The floor opens onto a dark interior without a decorative rim. Reset restores the closed display. The opening style is saved with the capture and does not change the trigger or lower-floor surfaces.
+
 ## Secret door pivots (0.6.2)
 
 1. As GM, open **Tiles → Create Trick · Pivot Wall** or **Map Capture · Preview**. Right-drag to pan, scroll to zoom and click an existing highlighted secret door. Escape cancels selection.
