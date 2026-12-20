@@ -1,3 +1,11 @@
+# Trap Animator - v0.6.5
+
+## Rotating torch capture
+
+First stage of the Chamber of the Four Flames. Create Trick · Rotating Torch captures a polygon around existing artwork, reconstructs the background, and saves a pivot. Rotate in 90° steps using the tile HUD or Alt-click with an owned token nearby. The active GM validates player requests. The capture and rotation are persistent.
+
+The linked colour cycle and door solution are still to be implemented. Test capture, reconstruction, pivot accuracy, player visibility, rotation, reload and level switching in Foundry v14.
+
 # Trap Animator - v0.6.4.3
 
 ## v0.6.4.3 — Pit teleport movement constraints

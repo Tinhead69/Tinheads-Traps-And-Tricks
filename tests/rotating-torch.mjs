@@ -1,0 +1,51 @@
+import assert from "node:assert/strict";
+const hooks={};
+globalThis.Hooks={once:()=>{},on:(name,fn)=>{(hooks[name]??=[]).push(fn);return fn;}};
+const {insidePolygon,torchLayers,torchPose,canTurnTorch}=await import("../Scripts/rotating-torch.mjs");
+const box=[{x:2,y:2},{x:6,y:2},{x:6,y:6},{x:2,y:6}];
+assert.equal(insidePolygon(3,3,box),true);
+assert.equal(insidePolygon(1,3,box),false);
+const width=8,height=8,data=new Uint8ClampedArray(width*height*4);
+for (let i=0;i<data.length;i+=4) {data[i]=70;data[i+1]=80;data[i+2]=90;data[i+3]=255;}
+data[4*(3*width+3)]=240;
+const layers=torchLayers({width,height,data},box);
+assert.equal(layers.sprite[4*(3*width+3)],240);
+assert.equal(layers.sprite[3],0);
+assert.equal(layers.repair[3],0);
+assert.equal(layers.repair[4*(3*width+3)+3],255);
+assert.throws(()=>torchLayers({width,height,data},[{x:0,y:0},{x:1,y:0},{x:1,y:1}]),/outline/);
+const frame={x:100,y:100,width:20,height:20,imageWidth:20,imageHeight:20};
+const pivot={x:0,y:10};
+const pose=torchPose(frame,pivot,90);
+assert.ok(Math.abs(pose.x-90)<1e-8);
+assert.ok(Math.abs(pose.y-110)<1e-8);
+assert.equal(pose.rotation,Math.PI/2);
+const player={id:"p"},gm={isGM:true};
+const scene={grid:{size:100},tokens:[{level:"l",x:50,y:50,width:1,height:1,
+  actor:{testUserPermission:u=>u===player}}]};
+const tile={parent:scene,hidden:false,getFlag:()=>({levelId:"l",frame:{x:100,y:100}})};
+assert.equal(canTurnTorch(tile,player),true);
+assert.equal(canTurnTorch(tile,{id:"other"}),false);
+scene.tokens[0].x=500;
+assert.equal(canTurnTorch(tile,player),false);
+assert.equal(canTurnTorch(tile,gm),true);
+tile.hidden=true;
+assert.equal(canTurnTorch(tile,gm),false);
+console.log("Torch outline, repair, pivot rotation and interaction permissions passed");
+
+const state={levelId:"l",frame:{x:100,y:100},turns:0};
+const live={uuid:"Scene.s.Tile.t",id:"t",parent:{...scene,id:"s"},hidden:false,
+  getFlag:()=>state,async update(change){state.turns=Object.values(change)[0];}};
+live.parent.tokens=[{level:"l",x:50,y:50,width:1,height:1,actor:{testUserPermission:u=>u===player}}];
+globalThis.game={users:{activeGM:{isSelf:true}},scenes:new Map([["s",{tiles:new Map([["t",live]])}]])};
+const receive=hooks.updateUser.at(-1);
+receive(player,{flags:{"trap-animator":{torchTurn:{sceneId:"s",tileId:"t",nonce:"one"}}}},{},player.id);
+await new Promise(resolve=>setImmediate(resolve));
+assert.equal(state.turns,1);
+receive(player,{flags:{"trap-animator":{torchTurn:{sceneId:"s",tileId:"t",nonce:"one"}}}},{},player.id);
+await new Promise(resolve=>setImmediate(resolve));
+assert.equal(state.turns,1);
+live.parent.tokens[0].x=900;
+receive(player,{flags:{"trap-animator":{torchTurn:{sceneId:"s",tileId:"t",nonce:"two"}}}},{},player.id);
+await new Promise(resolve=>setImmediate(resolve));
+assert.equal(state.turns,1);
