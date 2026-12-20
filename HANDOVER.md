@@ -1,4 +1,8 @@
-# Trap Animator - v0.6.4.1
+# Trap Animator - v0.6.4.2
+
+## v0.6.4.2 — Custom landing movement
+
+Failed saves and pits without saves move the token automatically. Successful saves offer the GM a choice to move or keep the token in place. Damage remains based on the configured pit depth.
 
 ## Pit destination menu
 
