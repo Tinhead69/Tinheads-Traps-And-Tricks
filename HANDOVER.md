@@ -10,7 +10,7 @@ The creation dialog now offers Standard pit, Drop to location and Drop to lower 
 
 Choose a custom landing during pit creation, or use Choose landing in the Region Behavior configuration. Select a scene and level, then click the landing point on the map. A confirmation dialog highlights the point and shows its scene, level and coordinates. Choose again to reposition it. The GM's original scene view is restored after selection or cancellation.
 
-After a custom pit triggers, resolve the save and any fall damage, then use GM: Move to landing on the trigger card. Confirm the creature fell before moving it. Cross-scene transfers preserve token data and actor links, and block tokens in combat. If a transfer is interrupted, check both scenes before retrying.
+Custom pits now move the token automatically on a failed save or when saves are disabled. A successful save offers the GM Allow move to landing or Keep at current location on the save card. Fall damage still uses the configured pit depth and is posted for GM approval. Cross-scene transfers preserve token data and actor links, and block tokens in combat. If a transfer is interrupted, check both scenes before retrying.
 
 Run `node --test tests/*.mjs`. Live Foundry v14 testing is outstanding. Check navigation, cancellation, same-scene and cross-scene transfers, linked and unlinked actors, ownership, reset and player visibility.
 

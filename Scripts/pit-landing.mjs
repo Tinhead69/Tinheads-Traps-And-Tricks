@@ -163,6 +163,7 @@ export async function transferToLanding(token,value) {
     b.tokenId===token.id && (b.sceneId??c.scene?.id)===source.id)))
     throw new Error("Remove the token from combat before transferring it.");
   const position=landingPosition(token,target);
+  const level=target.levelId ? {level:target.levelId} : {};
   const rect=target.scene.dimensions.sceneRect;
   if (!rect.contains(position.x,position.y)
     || !rect.contains(position.x+token.width*target.scene.grid.size-0.01,position.y+token.height*target.scene.grid.size-0.01))
@@ -170,7 +171,17 @@ export async function transferToLanding(token,value) {
   transfers.add(token.uuid);
   try {
     if (source===target.scene) {
-      await token.update(position,{animate:false,teleport:true});
+      // Foundry v14 uses a movement action and a level waypoint for teleportation.
+      const actions=globalThis.CONFIG?.Token?.movement?.actions ?? {};
+      const action=actions.teleport?.teleport ? "teleport"
+        : Object.keys(actions).find(key=>actions[key]?.teleport === true);
+      if (!action || typeof token.move!=="function")
+        throw new Error("Foundry's teleport movement action is unavailable.");
+      const completed=await token.move({...position,...level,action},{animate:false,showRuler:false});
+      if (!completed) throw new Error("Foundry stopped the teleport. Check the token's position before retrying.");
+      if (Math.abs(token.x-position.x)>1 || Math.abs(token.y-position.y)>1
+        || token.elevation!==position.elevation || (target.levelId && token.level!==target.levelId))
+        throw new Error("The token did not reach the selected landing. Check its position.");
       return token;
     }
     // Preserve the token's actor link and synthetic actor delta. Use a new ID
@@ -179,7 +190,7 @@ export async function transferToLanding(token,value) {
     delete data._id;
     delete data._movementHistory;
     delete data._regions;
-    Object.assign(data,position);
+    Object.assign(data,position,level);
     const [copy]=await target.scene.createEmbeddedDocuments("Token",[data],{keepId:false});
     if (!copy) throw new Error("The destination token could not be created.");
     try {
@@ -197,4 +208,14 @@ export async function transferToLanding(token,value) {
     }
     return copy;
   } finally { transfers.delete(token.uuid); }
+}
+
+
+// Recheck the trap after a potentially delayed saving throw.
+export async function movePitLanding(token, value, tileUuid, epoch) {
+  const tile=tileUuid ? await fromUuid(tileUuid) : null;
+  if (!tile || token?.parent!==tile.parent || !tile.getFlag(ID,"triggered")
+    || (tile.getFlag(ID,"disarmGeneration") ?? 0)!==epoch)
+    throw new Error("The pit was reset or the token is no longer in its scene.");
+  return transferToLanding(token,value);
 }

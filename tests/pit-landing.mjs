@@ -40,4 +40,21 @@ assert.equal(copy.actorLink,false);
 assert.equal(copy.delta.system.attributes.hp.value,7);
 assert.equal(copy.x,300);
 assert.equal(copy.elevation,-30);
-console.log("Custom landing validation, transfer, combat guard and rollback passed");
+globalThis.CONFIG={Token:{movement:{actions:{walk:{teleport:false},blink:{teleport:true}}}}};
+const same={id:"same",uuid:"Scene.a.Token.same",parent:a,width:1,height:1,x:0,y:0,elevation:0,level:"upper",
+  async move(waypoint,options){
+    assert.equal(waypoint.action,"blink");
+    assert.equal(waypoint.level,"floor");
+    assert.equal(options.animate,false);
+    const {action,...position}=waypoint; Object.assign(this,position); return true;
+  }};
+a.tokens.set(same.id,same);
+const sameDest=JSON.stringify({sceneId:"a",levelId:"floor",x:500,y:600});
+assert.equal(await transferToLanding(same,sameDest),same);
+assert.deepEqual([same.x,same.y,same.elevation,same.level],[450,550,0,"floor"]);
+same.move=async()=>false;
+await assert.rejects(transferToLanding(same,sameDest),/stopped/);
+same.move=async()=>true;
+same.x=0;
+await assert.rejects(transferToLanding(same,sameDest),/did not reach/);
+console.log("Custom landing validation, same-scene teleport, combat guard and rollback passed");

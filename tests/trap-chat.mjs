@@ -249,3 +249,39 @@ await sendSave(party[1],tile,"Sliding Wall","dex",13,[],null,{wall:true});
 assert.match(movedCard.content,/Success \(22\)/);
 assert.match(movedCard.content,/Lo-Kang dives out of the way of the moving wall\./);
 assert.doesNotMatch(movedCard.content,/· Moved/);
+
+
+// Custom pits move on failure and leave successful saves to the GM.
+const landingScene={id:"landing-scene",grid:{size:100},tokens:new Map(),
+  dimensions:{sceneRect:{contains:(x,y)=>x>=0 && y>=0 && x<1000 && y<1000}},
+  levels:new Map([["lower",{id:"lower",elevation:{base:-20}}]])};
+const fallToken={...token,id:"fall",uuid:"Token.fall",parent:landingScene,width:1,height:1,
+  x:0,y:0,elevation:0,level:"upper",
+  async move({action,...point}) {Object.assign(this,point);return true;}};
+landingScene.tokens.set(fallToken.id,fallToken);
+const pit={uuid:"Scene.landing-scene.Tile.pit",parent:landingScene,
+  getFlag:(_,key)=>key==="triggered" ? true : 0};
+game.scenes=new Map([[landingScene.id,landingScene]]);
+globalThis.CONFIG.Token={movement:{actions:{teleport:{teleport:true}}}};
+globalThis.fromUuid=async uuid=>uuid===pit.uuid ? pit : uuid===fallToken.uuid ? fallToken : null;
+const landing=JSON.stringify({sceneId:landingScene.id,levelId:"lower",x:500,y:600});
+await announceTrap(pit,fallToken);
+await sendSave(fallToken,pit,"Pit","dex",15,parts,async()=>({failedSaves:new Set([fallToken])}),{pitLanding:landing});
+assert.deepEqual([fallToken.x,fallToken.y,fallToken.elevation,fallToken.level],[450,550,-20,"lower"]);
+fallToken.x=0;fallToken.y=0;
+const success=await sendSave(fallToken,pit,"Pit","dex",15,parts,async()=>({saves:new Set([fallToken])}),{pitLanding:landing});
+assert.equal(success.getFlag(id,"saveLanding").state,"pending");
+assert.equal(fallToken.x,0);
+const controls=[];
+globalThis.document={createElement:()=>({addEventListener(key,fn){this[key]=fn}})};
+hooks.renderChatMessageHTML(success,{querySelector:selector=>selector===".trap-animator-card" ? {append:b=>controls.push(b)} : null});
+assert.deepEqual(controls.map(b=>b.textContent),["Allow move to landing","Keep at current location"]);
+await controls[1].click();
+assert.equal(success.getFlag(id,"saveLanding").state,"kept");
+assert.equal(fallToken.x,0);
+const successAgain=await sendSave(fallToken,pit,"Pit","dex",15,[],async()=>({saves:new Set([fallToken])}),{pitLanding:landing});
+controls.length=0;
+hooks.renderChatMessageHTML(successAgain,{querySelector:selector=>selector===".trap-animator-card" ? {append:b=>controls.push(b)} : null});
+await controls[0].click();
+assert.equal(successAgain.getFlag(id,"saveLanding").state,"moved");
+assert.equal(fallToken.x,450);

@@ -1,3 +1,4 @@
+import { movePitLanding } from "./pit-landing.mjs";
 import { offerDive, chooseLanding, resolveDive } from "./wall-reaction.mjs";
 import { trapCard } from "./trap-cards.mjs";
 import { SAVE_ABILITIES } from "./trap-settings.mjs";
@@ -87,7 +88,7 @@ export function midiOutcome(workflow,token) {
   return null;
 }
 
-export async function sendSave(token,tile,title,ability,dc,damage,midi,{background=false,wall=false,dive}={}) {
+export async function sendSave(token,tile,title,ability,dc,damage,midi,{background=false,wall=false,dive,pitLanding}={}) {
   if (!gm()) return;
   let notice = active.get(tile?.uuid);
   if (!notice) {
@@ -96,7 +97,8 @@ export async function sendSave(token,tile,title,ability,dc,damage,midi,{backgrou
     notice = extra?.id;
   }
   if (wall) return addWallSave(game.messages.get(notice),tile,token,ability,dc,dive);
-  const data = {name:token.name,title,ability,dc,damage,notice,epoch:tile?.getFlag(ID,"disarmGeneration") ?? 0};
+  const data = {name:token.name,title,ability,dc,damage,notice,epoch:tile?.getFlag(ID,"disarmGeneration") ?? 0,
+    ...(pitLanding ? {pitLanding,pitToken:token.uuid} : {})};
   const whisper = game.users.filter(u=>u.isGM || token.actor.testUserPermission(u,"OWNER")).map(u=>u.id);
   const request = await chat().create({
     speaker:chat().getSpeaker({scene:token.parent,token,actor:token.actor,alias:token.name}),
@@ -158,7 +160,21 @@ async function resolveRequest(message,success,total,rollMessage) {
     const result = (success ? "Success" : "Failure")+(Number.isFinite(total) ? " ("+total+")" : "");
     await message.update({[`flags.${ID}.saveToken`]:null,[`flags.${ID}.saveOutcome`]:result,content:privateCard(data,result)});
     await showResult(data,message.id,result);
-    if (!success && data.damage.length) await postDamage(token,data.damage);
+    let damageTarget=token;
+    if (data.pitLanding) {
+      if (success) {
+        await message.update({[`flags.${ID}.saveLanding`]:{state:"pending"}});
+      } else {
+        try {
+          damageTarget=await movePitLanding(token,data.pitLanding,message.getFlag(ID,"saveTile"),data.epoch);
+          await message.update({[`flags.${ID}.saveLanding`]:{state:"moved"}});
+        } catch (error) {
+          await message.update({[`flags.${ID}.saveLanding`]:{state:"error"}});
+          report(error);
+        }
+      }
+    }
+    if (!success && data.damage.length && damageTarget?.actor) await postDamage(damageTarget,data.damage);
   } finally { working.delete(message.id); }
 }
 
@@ -226,6 +242,31 @@ Hooks.on("renderChatMessageHTML",(message,html)=>{
   const damage = message.getFlag(ID,"trapDamage");
   if (damage && !damage.state && gm()) gmButton(html,"Apply Damage",()=>applyTrapDamage(message));
   const data = message.getFlag(ID,"saveRequest");
+  const landing=message.getFlag(ID,"saveLanding");
+  if (data?.pitLanding && landing?.state==="pending" && gm()) {
+    const decide=async allow=>{
+      if (!gm() || working.has(message.id) || message.getFlag(ID,"saveLanding")?.state!=="pending") return;
+      working.add(message.id);
+      try {
+        if (!allow) {
+          await message.update({[`flags.${ID}.saveLanding.state`]:"kept"});
+          return;
+        }
+        const uuid=message.getFlag(ID,"saveRequest")?.pitToken;
+        const token=uuid ? await fromUuid(uuid) : null;
+        await message.update({[`flags.${ID}.saveLanding.state`]:"running"});
+        try {
+          await movePitLanding(token,data.pitLanding,message.getFlag(ID,"saveTile"),data.epoch);
+          await message.update({[`flags.${ID}.saveLanding.state`]:"moved"});
+        } catch (error) {
+          await message.update({[`flags.${ID}.saveLanding.state`]:"error"});
+          throw error;
+        }
+      } finally { working.delete(message.id); }
+    };
+    gmButton(html,"Allow move to landing",()=>decide(true));
+    gmButton(html,"Keep at current location",()=>decide(false));
+  }
   if (!data || !message.getFlag(ID,"saveToken")) return;
   const button = html.querySelector("[data-trap-save-roll]");
   if (!button) return;
@@ -504,3 +545,4 @@ function bindDive(card,html,row,i) {
     });
   }
 }
+

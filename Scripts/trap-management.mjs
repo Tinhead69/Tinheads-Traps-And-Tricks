@@ -194,11 +194,6 @@ export async function resolveTrap(message, decision) {
               content:resultCard(status,'<button type="button" data-spike-save>Fell? Request spike save</button>')
             });
           }
-          if (p.type==="pit" && settings.pitLanding && token && !p.noActor && game.messages.has(message.id)) {
-            await message.update({[`flags.${ID}.landingPending`]:{state:"pending",destination:settings.pitLanding},
-              content:resultCard(status,'<button type="button" data-pit-land>GM: Move to landing</button>')});
-            return;
-          }
           if (status === "Triggered") return;
         }
       }

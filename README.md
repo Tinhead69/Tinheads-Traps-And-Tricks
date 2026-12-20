@@ -12,7 +12,7 @@ Trap Animator adds **Floor Pit**, **Dart Wall**, and **Poison Gas** to Foundryâ€
 
 Under **Pit destination**, select **Drop to location** when creating a Pit Trap. **Drop to lower floor** is available when a distinct level lies below the pit. Select its floor or cover in the additional field. After drawing the pit, select a scene and level and click the landing point on the map. Confirm the highlighted point and its scene, level and coordinates, or choose again. Right-drag to pan and scroll to zoom. Escape cancels and restores the original view. The Region Behavior configuration also offers **Choose landing** and **Clear**.
 
-Resolve the save and fall damage as usual. On the GM's trigger card, choose **GM: Move to landing** and confirm the creature fell. Cross-scene transfers copy the token and its actor data before removing the original. Tokens in combat must be removed from combat before a cross-scene transfer. Check both scenes if a transfer is interrupted. Native lower-floor pits remain available separately.
+A failed save moves the token to the landing automatically. On a successful save, the GM can choose **Allow move to landing** or **Keep at current location** on the save card. With saves disabled, the token moves automatically. Fall damage uses the configured pit depth and is posted for GM approval. Cross-scene transfers copy the token and its actor data before removing the original. Tokens in combat must be removed from combat before a cross-scene transfer. Check both scenes if a transfer is interrupted. Native lower-floor pits remain available separately.
 
 ## Pit map capture (0.6.3)
 

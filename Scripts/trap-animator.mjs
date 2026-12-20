@@ -1,4 +1,4 @@
-import { pickPitLanding, parseLanding } from "./pit-landing.mjs";
+import { pickPitLanding, parseLanding, movePitLanding } from "./pit-landing.mjs";
 import { trapDialog } from "./trap-dialog.mjs";
 import { sendSave, postDamage } from "./trap-chat.mjs";
 import { pitSettings, pitEffects, SPIKE_SAVES } from "./trap-cards.mjs";
@@ -868,9 +868,14 @@ registerTrap("pit", async ({tile,tokens,action}) => {
   const effects = pitEffects(settings);
   for (const token of tokens) {
     if (settings.requestSave ?? true) {
-      await requestSavingThrow(token,getSaveDC(settings.saveDC),(settings.spikes ? "Spiked Pit" : "Pit Trap")+" · "+effects.pitDepth+" ft",settings.saveAbility,effects.damage,tile);
+      await requestSavingThrow(token,getSaveDC(settings.saveDC),(settings.spikes ? "Spiked Pit" : "Pit Trap")+" · "+effects.pitDepth+" ft",settings.saveAbility,effects.damage,tile,{pitLanding:settings.pitLanding});
     } else {
-      await postDamage(token,effects.damage);
+      let target=token;
+      if (settings.pitLanding) {
+        try { target=await movePitLanding(token,settings.pitLanding,tile.uuid,tile.getFlag(ID,"disarmGeneration") ?? 0); }
+        catch (error) { ui.notifications.error(error.message); }
+      }
+      await postDamage(target,effects.damage);
       if (effects.spike) await requestSavingThrow(token,effects.spikeDC,"Pit Spikes",effects.spikeSave,effects.spike,tile);
     }
   }
