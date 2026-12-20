@@ -1,3 +1,4 @@
+import { pickPitLanding } from "./pit-landing.mjs";
 import { trapDialog } from "./trap-dialog.mjs";
 import { pitSettings, SPIKE_SAVES } from "./trap-cards.mjs";
 import { ACTIVATION_METHODS, MOVEMENT_WALL_RESTRICTION, SAVE_ABILITIES, creationSettings } from "./trap-settings.mjs";
@@ -75,6 +76,11 @@ async function createTrap() {
     const center = {x:bounds.x+bounds.width/2, y:bounds.y+bounds.height/2};
     settings.effectShape = await placeSpellArea(settings.area, scene, center);
     if (!settings.effectShape || !canvas.ready || canvas.scene !== scene || canvas.level !== level) return;
+  }
+  if (type==="pit" && settings.customLanding) {
+    settings.pitLanding=await pickPitLanding();
+    if (!settings.pitLanding || !canvas.ready || canvas.scene!==scene || canvas.level!==level) return;
+    settings.pitCover="";
   }
   if (settings.pitCover) {
     if (!await confirmFall(scene,level,bounds,settings.pitCover)) return;
@@ -365,6 +371,7 @@ export function configureTrap() {
         </fieldset>
         <div data-pit-destination>
           <div class="form-group"><label>Pit destination</label><select name="pitCover"></select></div>
+          <div class="form-group"><label>Choose a custom landing</label><input name="customLanding" type="checkbox"></div>
           <p class="hint">Draw once to create a matching cover and landing at least 10 ft below. Confirm the drop before placement, or link an existing cover.</p>
         </div>
         <div class="form-group" data-pit-depth><label>Pit depth (ft)</label><input name="pitDepth" type="number" required min="1" step="1" value="10"></div>
@@ -388,7 +395,10 @@ export function configureTrap() {
       if (type === "poisonGas" && !(gasRadius > 0)) throw new Error("Enter a positive gas radius.");
       const f = form.elements;
       const pit = ["pit","spikedPit"].includes(type) ? pitSettings({pitDepth:f.pitDepth.value,spikeDamage:type === "spikedPit" ? f.spikeDamage.value : undefined,spikeSave:type === "spikedPit" ? f.spikeSave.value : "none",spikeDC:f.spikeDC.value}) : {};
-      if (type === "pit") pit.pitCover = f.pitCover.value;
+      if (type === "pit") {
+        pit.customLanding=f.customLanding.checked;
+        pit.pitCover=pit.customLanding ? "" : f.pitCover.value;
+      }
       return {type, ...pit, ...(type==="slidingWall"?{diveMode:f.diveMode.value,diveFeet:f.diveFeet.valueAsNumber || 5,diveMinimum:f.diveMinimum.checked}:{}), gasRadius, activationMethod:form.elements.activationMethod.value,...creationSettings({
         requestSave:form.elements.requestSave.checked,
         saveAbility:form.elements.saveAbility.value,saveDC:form.elements.saveDC.value
@@ -417,6 +427,7 @@ export function bindTrapConfiguration(element) {
   const cover = element.querySelector('[name="pitCover"]');
   fillCoverChoices(cover,canvas.scene,canvas.level?.id,canvas.level?.elevation.base,"",true);
   const spikes = element.querySelector("[data-spikes]");
+  const customLanding=element.querySelector('[name="customLanding"]');
   const spikeSave = spikes.querySelector('[name="spikeSave"]');
   const spikeDC = spikes.querySelector('[name="spikeDC"]');
   const dive=element.querySelector("[data-dive]");
@@ -433,7 +444,9 @@ export function bindTrapConfiguration(element) {
     }
     const pit = ["pit","spikedPit"].includes(type.value);
     cover.closest("[data-pit-destination]").hidden = type.value !== "pit";
-    const lower = type.value === "pit" && !!cover.value;
+    customLanding.disabled=type.value!=="pit" || !!cover.value;
+    cover.disabled=type.value!=="pit" || customLanding.checked;
+    const lower = type.value === "pit" && !customLanding.checked && !!cover.value;
     guide.textContent = lower && canvas.grid.isSquare
       ? "Click a square or drag across whole squares in any direction. The highlighted area sets the trigger, cover and landing."
       : normalGuide;
@@ -467,7 +480,8 @@ export function bindTrapConfiguration(element) {
     update();
   });
   spikeSave.addEventListener("change",update);
-  cover.addEventListener("change",update);
+  cover.addEventListener("change",()=>{if (cover.value) customLanding.checked=false; update();});
+  customLanding.addEventListener("change",()=>{if (customLanding.checked) cover.value=""; update();});
   request.addEventListener("change",update);
   update();
 }

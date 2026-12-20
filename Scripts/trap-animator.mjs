@@ -1,3 +1,4 @@
+import { pickPitLanding, parseLanding } from "./pit-landing.mjs";
 import { trapDialog } from "./trap-dialog.mjs";
 import { sendSave, postDamage } from "./trap-chat.mjs";
 import { pitSettings, pitEffects, SPIKE_SAVES } from "./trap-cards.mjs";
@@ -68,6 +69,8 @@ Hooks.once("init", () => {
         saveAbility: new StringField({ initial:"dex", choices:SAVE_ABILITIES, label:"Saving throw ability" }),
         saveDC: new NumberField({ initial: DEFAULT_SAVE_DC, min: 1, integer: true, label: "Save DC" }),
         pitCover:new StringField({initial:"",label:"Pit destination",hint:"Select only the dedicated pit cover. Its entire surface opens. D&D 5e handles the fall and damage."}),
+        pitLanding:new StringField({initial:"",label:"Custom landing",hint:"Choose a destination using the picker.",
+          validate:value=>{try {parseLanding(value);return true;} catch {return false;}}}),
         pitDepth:new NumberField({initial:10,min:1,integer:true,label:"Pit depth (ft)"}),
         spikeDamage:new StringField({initial:"2d6",label:"Extra piercing damage",hint:"For spiked pits only. Example: 2d6 or 1d8+3.",validate:value=>{try {pitSettings({spikeDamage:value});return true;} catch {return false;}}}),
         spikeSave:new StringField({initial:"none",choices:SPIKE_SAVES,label:"Spike save"}),
@@ -281,7 +284,24 @@ Hooks.on("renderRegionBehaviorConfig", (app,html) => {
       tile?.elevation ?? canvas.level?.elevation.bottom,app.document.system.pitCover);
     input.replaceWith(cover);
   }
+  const landing=field("pitLanding");
+  if (landing) {
+    const row=landing.closest(".form-group");
+    landing.type="hidden";
+    const choose=document.createElement("button"), clear=document.createElement("button"), label=document.createElement("span");
+    choose.type=clear.type="button"; choose.textContent="Choose landing"; clear.textContent="Clear";
+    const describe=()=>{label.textContent=landing.value ? "Custom landing selected" : "No custom landing"; clear.disabled=!landing.value;};
+    choose.addEventListener("click",async()=>{
+      try {
+        const value=await pickPitLanding(landing.value);
+        if (value) {landing.value=value; cover.value=""; describe(); refresh();}
+      } catch(error) {ui.notifications.error(error.message);}
+    });
+    clear.addEventListener("click",()=>{landing.value="";describe();refresh();});
+    row.append(label,choose,clear); describe();
+  }
   const refresh = () => {
+    if (cover.value && landing) landing.value="";
     const depth = field("pitDepth")?.closest(".form-group");
     if (depth) depth.style.display = cover.value ? "none" : "";
     const spikeToggle = spikes.closest(".form-group");

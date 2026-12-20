@@ -8,6 +8,12 @@ Trap Animator adds **Floor Pit**, **Dart Wall**, and **Poison Gas** to Foundry�
 2. Extract the ZIP into your Foundry user data directory’s `Data/modules` folder. The manifest should end up at `Data/modules/trap-animator/module.json`.
 3. Restart Foundry if it was running. Launch your world and enable **Trap Animator** under **Game Settings → Manage Modules**.
 
+## Custom pit landings (0.6.4)
+
+Select **Choose a custom landing** when creating a Pit Trap. After drawing the pit, select a scene and level and click the landing point on the map. Confirm the highlighted point and its scene, level and coordinates, or choose again. Right-drag to pan and scroll to zoom. Escape cancels and restores the original view. The Region Behavior configuration also offers **Choose landing** and **Clear**.
+
+Resolve the save and fall damage as usual. On the GM's trigger card, choose **GM: Move to landing** and confirm the creature fell. Cross-scene transfers copy the token and its actor data before removing the original. Tokens in combat must be removed from combat before a cross-scene transfer. Check both scenes if a transfer is interrupted. Native lower-floor pits remain available separately.
+
 ## Pit map capture (0.6.3)
 
 After drawing a pit, review its captured floor in the placement preview. Choose a hinge on the left, right, top or bottom, two opposing hinges, or Crumble. Use Closed, Open and Play preview to inspect the opening, then save or cancel. The same preview is available through **Capture Trap Base** and **Recapture Trap Base** on the tile HUD. The floor opens onto a dark interior without a decorative rim. Reset restores the closed display. The opening style is saved with the capture and does not change the trigger or lower-floor surfaces.

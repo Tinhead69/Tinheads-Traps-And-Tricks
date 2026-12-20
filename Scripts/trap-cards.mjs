@@ -1,3 +1,4 @@
+import { parseLanding } from "./pit-landing.mjs";
 import { SAVE_ABILITIES } from "./trap-settings.mjs";
 import { fallSummary } from "./pit-cover.mjs";
 
@@ -8,7 +9,8 @@ export function pitSettings(data = {}) {
   const formula = String(data.spikeDamage ?? "2d6").replace(/\s/g,"").toLowerCase();
   if (!/^(?:\d{1,5}|[1-9]\d?d[1-9]\d{0,2}(?:[+-]\d{1,4})?)$/.test(formula))
     throw new Error("Enter spike damage as dice or a number, such as 2d6, 1d8+3 or 5.");
-  return {pitCover:data.pitCover || "",pitDepth:positive(data.pitDepth,10),spikeDamage:formula,
+  const landing=parseLanding(data.pitLanding);
+  return {pitCover:data.pitCover || "",pitLanding:landing ? JSON.stringify(landing) : "",pitDepth:positive(data.pitDepth,10),spikeDamage:formula,
     spikeSave:Object.hasOwn(SPIKE_SAVES,data.spikeSave) ? data.spikeSave : "none",
     spikeDC:positive(data.spikeDC,15)};
 }

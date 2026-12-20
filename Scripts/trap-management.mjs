@@ -1,3 +1,4 @@
+import { transferToLanding, landingTarget } from "./pit-landing.mjs";
 import { trapDialog } from "./trap-dialog.mjs";
 import { cancelWallSaves, announceTrap, cancelCoverSaves, cancelSave, endAnnouncement } from "./trap-chat.mjs";
 import { removeUnusedSpell } from "./trap-maintenance.mjs";
@@ -48,6 +49,10 @@ Hooks.on("createChatMessage", (message, _options, userId) => {
 export async function proposeTrap({tile, tokens = [], type, settings = {}, movement, manual = false, targetMode, confirmed = false}) {
   if (!game.users.activeGM?.isSelf || unavailable(tile)) return;
   if (type === "pit" && tile.getFlag(ID, "pitOpen")) return;
+  if (type === "pit" && settings.pitLanding) {
+    try { landingTarget(settings.pitLanding); }
+    catch(error) { return ui.notifications.warn(error.message); }
+  }
   if (type === "pit" && settings.pitCover) {
     try {
       validateCover(tile,settings.pitCover);
@@ -189,6 +194,11 @@ export async function resolveTrap(message, decision) {
               content:resultCard(status,'<button type="button" data-spike-save>Fell? Request spike save</button>')
             });
           }
+          if (p.type==="pit" && settings.pitLanding && token && !p.noActor && game.messages.has(message.id)) {
+            await message.update({[`flags.${ID}.landingPending`]:{state:"pending",destination:settings.pitLanding},
+              content:resultCard(status,'<button type="button" data-pit-land>GM: Move to landing</button>')});
+            return;
+          }
           if (status === "Triggered") return;
         }
       }
@@ -205,6 +215,42 @@ export async function resolveTrap(message, decision) {
 }
 Hooks.on("renderChatMessageHTML", (message, html) => {
   if (!message.getFlag(ID,"proposal")) return;
+  const land=html.querySelector("[data-pit-land]");
+  if (land) {
+    land.disabled=!game.users.activeGM?.isSelf || !message.author?.isGM || message.getFlag(ID,"landingPending")?.state!=="pending";
+    land.addEventListener("click",async()=>{
+      if (!game.users.activeGM?.isSelf || !message.author?.isGM || busy.has(message.id)) return;
+      const pending=message.getFlag(ID,"landingPending"), p=message.getFlag(ID,"proposal");
+      if (pending?.state!=="pending") return;
+      busy.add(message.id); land.disabled=true;
+      let claimed=false;
+      try {
+        const tile=await fromUuid(p.tile), token=await fromUuid(p.token);
+        if (!tile || !token?.actor || token.parent!==tile.parent || !tile.getFlag(ID,"triggered")
+          || (tile.getFlag(ID,"disarmGeneration") ?? 0)!==(p.generation ?? 0))
+          throw new Error("The trap was reset or the token is missing.");
+        landingTarget(pending.destination);
+        const yes=await foundry.applications.api.DialogV2.confirm({
+          window:{title:"Move fallen token"},defaultYes:false,
+          content:"<p>Confirm the creature failed its save or was unable to save. Resolve any fall damage separately, then move it to the selected landing.</p>"
+        });
+        if (!yes) return;
+        if (!game.users.activeGM?.isSelf || !tile.getFlag(ID,"triggered")
+          || (tile.getFlag(ID,"disarmGeneration") ?? 0)!==(p.generation ?? 0)
+          || tile.parent.tokens.get(token.id)!==token)
+          throw new Error("The trap or token changed while confirming the transfer.");
+        await message.update({[`flags.${ID}.landingPending.state`]:"running"});
+        claimed=true;
+        const moved=await transferToLanding(token,pending.destination);
+        await message.update({[`flags.${ID}.landingPending.state`]:"done",
+          content:trapCard(p.name,"<p>"+escape(moved.name)+" moved to the landing.</p>")});
+      } catch(error) {
+        if (claimed) await message.update({[`flags.${ID}.landingPending.state`]:"error",
+          content:trapCard(p.name,"<p>Transfer interrupted. Check both scenes before moving the token again.</p>")});
+        ui.notifications.error(error.message);
+      } finally {busy.delete(message.id); if (!claimed) land.disabled=false;}
+    });
+  }
   const spike = html.querySelector("[data-spike-save]");
   if (spike) {
     spike.disabled = !game.users.activeGM?.isSelf || !isGMMessage(message);
