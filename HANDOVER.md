@@ -1,3 +1,9 @@
+# Trap Animator - v0.6.4.3
+
+## v0.6.4.3 — Pit teleport movement constraints
+
+Pit teleports request movement with wall and cost constraints ignored. Foundry previously reported that the teleport stopped. Live verification is still required.
+
 # Trap Animator - v0.6.4.2
 
 ## v0.6.4.2 — Custom landing movement

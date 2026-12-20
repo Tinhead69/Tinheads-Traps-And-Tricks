@@ -46,6 +46,7 @@ const same={id:"same",uuid:"Scene.a.Token.same",parent:a,width:1,height:1,x:0,y:
     assert.equal(waypoint.action,"blink");
     assert.equal(waypoint.level,"floor");
     assert.equal(options.animate,false);
+    assert.deepEqual(options.constrainOptions,{ignoreWalls:true,ignoreCost:true});
     const {action,...position}=waypoint; Object.assign(this,position); return true;
   }};
 a.tokens.set(same.id,same);

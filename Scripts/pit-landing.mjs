@@ -177,8 +177,9 @@ export async function transferToLanding(token,value) {
         : Object.keys(actions).find(key=>actions[key]?.teleport === true);
       if (!action || typeof token.move!=="function")
         throw new Error("Foundry's teleport movement action is unavailable.");
-      const completed=await token.move({...position,...level,action},{animate:false,showRuler:false});
-      if (!completed) throw new Error("Foundry stopped the teleport. Check the token's position before retrying.");
+      const completed=await token.move({...position,...level,action},{animate:false,showRuler:false,
+        constrainOptions:{ignoreWalls:true,ignoreCost:true}});
+      if (!completed) throw new Error("Foundry stopped the pit teleport even with walls and movement costs ignored. Check the token and scene.");
       if (Math.abs(token.x-position.x)>1 || Math.abs(token.y-position.y)>1
         || token.elevation!==position.elevation || (target.levelId && token.level!==target.levelId))
         throw new Error("The token did not reach the selected landing. Check its position.");
