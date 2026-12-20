@@ -10,7 +10,7 @@ Trap Animator adds **Floor Pit**, **Dart Wall**, and **Poison Gas** to Foundryâ€
 
 ## Custom pit landings (0.6.4)
 
-Select **Choose a custom landing** when creating a Pit Trap. After drawing the pit, select a scene and level and click the landing point on the map. Confirm the highlighted point and its scene, level and coordinates, or choose again. Right-drag to pan and scroll to zoom. Escape cancels and restores the original view. The Region Behavior configuration also offers **Choose landing** and **Clear**.
+Under **Pit destination**, select **Drop to location** when creating a Pit Trap. **Drop to lower floor** is available when a distinct level lies below the pit. Select its floor or cover in the additional field. After drawing the pit, select a scene and level and click the landing point on the map. Confirm the highlighted point and its scene, level and coordinates, or choose again. Right-drag to pan and scroll to zoom. Escape cancels and restores the original view. The Region Behavior configuration also offers **Choose landing** and **Clear**.
 
 Resolve the save and fall damage as usual. On the GM's trigger card, choose **GM: Move to landing** and confirm the creature fell. Cross-scene transfers copy the token and its actor data before removing the original. Tokens in combat must be removed from combat before a cross-scene transfer. Check both scenes if a transfer is interrupted. Native lower-floor pits remain available separately.
 
@@ -37,7 +37,7 @@ For ordinary trap saves, Midi-QOL handles the roll when active and enabled. Its 
 
 Use Foundry v14 with D&D 5e falling automation enabled. In **Tiles â†’ Create Trap**, choose **Pit Trap**. Under **Pit destination**, select **Create pit to** the lower level. On square grids, click once for one square or drag from the first square to the last in any direction. The highlight shows the whole squares covered, even with Snap to Vertices off. The module creates the trigger, a separate cover and a solid landing at the same map coordinates. The landing belongs to both levels. Standard pits still use the depth field.
 
-On maps measured in feet, choose a floor at least 10 ft below. Review the starting and landing elevations, distance and expected bludgeoning dice before confirming. The trigger card checks the drop again. Lower-floor pits use native fall damage only. For spikes, choose **Spiked Pit** on a single floor.
+Choose a lower level in the scene. Foundry and the game system handle falling and damage. Review the starting and landing elevations, distance and expected bludgeoning dice before confirming. The trigger card checks the drop again. Lower-floor pits use native fall damage only. For spikes, choose **Spiked Pit** on a single floor.
 
 The module cuts a matching hole in a dedicated upper floor Region with one level and a single Define Surface behaviour. Shared or multi-behaviour floors and intervening surfaces that block the drop require manual setup. If you already have a dedicated cover and landing, choose **Lower floor** with the cover's name instead and draw over that cover. Only link a surface that can be disabled in its entirety. Keep a manually linked cover aligned with the trap. Generated surfaces and openings follow the tile and are removed with it. Leave the generated hole shape unedited so the module can identify it during cleanup.
 

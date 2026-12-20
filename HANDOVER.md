@@ -1,3 +1,9 @@
+# Trap Animator - v0.6.4.1
+
+## Pit destination menu
+
+The creation dialog now offers Standard pit, Drop to location and Drop to lower floor. The lower-floor option is disabled when no lower level exists. Lower-floor selection uses scene elevations without imposing a minimum drop. Custom landing damage continues to use the entered pit depth. Selecting it reveals the floor/cover selector. Custom landing selection and confirmation run after drawing the pit.
+
 # Trap Animator - v0.6.4
 
 ## Custom pit landing picker

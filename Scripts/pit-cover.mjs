@@ -1,6 +1,5 @@
 import { trapDialog } from "./trap-dialog.mjs";
 const ID = "trap-animator";
-const MIN_DROP = 10;
 const escape = text=>String(text).replaceAll("&","&amp;").replaceAll("<","&lt;").replaceAll(">","&gt;");
 
 export function fallPreview(scene,upperId,z,center,destination="") {
@@ -12,8 +11,8 @@ export function fallPreview(scene,upperId,z,center,destination="") {
   const bottom = target?.elevation.base ?? surface?.elevation;
   const lower = target ?? [...scene.levels].find(l=>bottom>=l.elevation.bottom && bottom<l.elevation.top
     && (![...surface.region.levels].length || [...surface.region.levels].includes(l.id)));
-  if (!upper || !lower || lower.id===upperId || !lowerFloor(z,lower) || !(z-bottom>=MIN_DROP)) {
-    throw new Error("Choose a landing on a floor at least 10 ft below the pit.");
+  if (!upper || !lower || lower.id===upperId || !lowerFloor(z,lower) || !(z>bottom)) {
+    throw new Error("Choose a landing on a floor below the pit.");
   }
   const distance = z-bottom;
   const {damageDie="d6",distancePerDie=10,maximumDice=20} = globalThis.CONFIG?.DND5E?.falling ?? {};
@@ -44,7 +43,14 @@ export async function confirmFall(scene,level,bounds,destination) {
 
 function lowerFloor(upperZ,level) {
   const z = level?.elevation.base;
-  return Number.isFinite(z) && upperZ-z >= MIN_DROP;
+  return Number.isFinite(upperZ) && Number.isFinite(z) && z < upperZ;
+}
+
+// The destination menu offers a lower-floor drop only when a distinct
+// level meets the same minimum distance used when creating pit surfaces.
+export function hasLowerPitFloor(scene, levelId, elevation) {
+  return !!levelId && Number.isFinite(elevation) && [...(scene.levels ?? [])]
+    .some(level => level.id !== levelId && lowerFloor(elevation, level));
 }
 
 // Sample inside the corners and edges as well as the centre, avoiding
@@ -99,7 +105,7 @@ export function fillCoverChoices(select, scene, level, elevation, current = "", 
   }
   Object.assign(choices,available);
   if (create && !Object.keys(choices).some(k=>k.startsWith("new:"))) {
-    choices.unavailable = "No floor at least 10 ft below";
+    choices.unavailable = "No lower floor available";
   }
   if (current && !Object.hasOwn(choices,current)) choices[current] = "Linked cover (disabled or unavailable)";
   select.replaceChildren(...Object.entries(choices).map(([id,label]) => new Option(label,id)));
@@ -156,7 +162,7 @@ export async function createPitSurfaces(tile, upper, lowerId) {
   const lower = scene.levels.get(lowerId);
   const bottom = lower?.elevation.base;
   if (!upper || !lowerFloor(tile.elevation,lower) || lower === upper) {
-    throw new Error("Choose a lower level at least 10 ft below the pit.");
+    throw new Error("Choose a level below the pit.");
   }
   if ([...scene.regions].some(r=>r.getFlag(ID,"pitOwner")===tile.uuid)) throw new Error("Existing pit blocks the drop.");
   const data = (role,level,levels,z) => ({
@@ -231,8 +237,8 @@ export function validateCover(tile, uuid) {
     const levels = [...landing.region.levels];
     const homes = [...scene.levels].filter(l=>(!levels.length || levels.includes(l.id))
       && landing.elevation>=l.elevation.bottom && landing.elevation<l.elevation.top);
-    if (tile.elevation-landing.elevation<MIN_DROP || homes.length!==1 || homes[0].id===level
-      || !lowerFloor(tile.elevation,homes[0])) throw new Error("The landing must be on a distinct floor at least 10 ft below.");
+    if (!(tile.elevation>landing.elevation) || homes.length!==1 || homes[0].id===level
+      || !lowerFloor(tile.elevation,homes[0])) throw new Error("The landing must be on a distinct floor below the pit.");
     if (owner && !surfaces.some(s=>s.region.getFlag(ID,"pitOwner")===owner &&
       s.region.getFlag(ID,"pitRole")==="landing" && s.elevation===landing.elevation && s.region.polygonTree.testPoint(point))) {
       throw new Error("A surface blocks the drop to the selected landing.");

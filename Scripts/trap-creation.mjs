@@ -3,7 +3,7 @@ import { trapDialog } from "./trap-dialog.mjs";
 import { pitSettings, SPIKE_SAVES } from "./trap-cards.mjs";
 import { ACTIVATION_METHODS, MOVEMENT_WALL_RESTRICTION, SAVE_ABILITIES, creationSettings } from "./trap-settings.mjs";
 import { FLOOR_PIT, saveSnapshot } from "./tile-snapshot.mjs";
-import { confirmFall, createPitSurfaces, fillCoverChoices, removePitSurfaces, validateCover } from "./pit-cover.mjs";
+import { confirmFall, createPitSurfaces, fillCoverChoices, hasLowerPitFloor, removePitSurfaces, validateCover } from "./pit-cover.mjs";
 import { configureSpellTrap, spellAreaShape, storePrivateSpell } from "./spell-trap.mjs";
 import { SLIDING_WALL, parseBarrier } from "./sliding-wall.mjs";
 import { SUMMONING_TRAP, configureSummoningTrap, summoningSettings } from "./summoning-trap.mjs";
@@ -370,9 +370,14 @@ export function configureTrap() {
           <div class="form-group"><label>Minimum 5 ft standing jump</label><input type="checkbox" name="diveMinimum"></div>
         </fieldset>
         <div data-pit-destination>
-          <div class="form-group"><label>Pit destination</label><select name="pitCover"></select></div>
-          <div class="form-group"><label>Choose a custom landing</label><input name="customLanding" type="checkbox"></div>
-          <p class="hint">Draw once to create a matching cover and landing at least 10 ft below. Confirm the drop before placement, or link an existing cover.</p>
+          <div class="form-group"><label>Pit destination</label><select name="pitDestination">
+            <option value="standard">Standard pit</option>
+            <option value="location">Drop to location</option>
+            <option value="lower">Drop to lower floor</option>
+          </select></div>
+          <div class="form-group" data-lower-floor hidden><label>Lower floor / cover</label><select name="pitCover"></select></div>
+          <p class="hint" data-location-hint hidden>After drawing the pit, choose and confirm the landing on the map.</p>
+          <p class="hint" data-lower-hint hidden>Create a matching cover and landing, or link an existing cover.</p>
         </div>
         <div class="form-group" data-pit-depth><label>Pit depth (ft)</label><input name="pitDepth" type="number" required min="1" step="1" value="10"></div>
         <fieldset data-spikes><legend>Spike effects</legend>
@@ -396,8 +401,10 @@ export function configureTrap() {
       const f = form.elements;
       const pit = ["pit","spikedPit"].includes(type) ? pitSettings({pitDepth:f.pitDepth.value,spikeDamage:type === "spikedPit" ? f.spikeDamage.value : undefined,spikeSave:type === "spikedPit" ? f.spikeSave.value : "none",spikeDC:f.spikeDC.value}) : {};
       if (type === "pit") {
-        pit.customLanding=f.customLanding.checked;
-        pit.pitCover=pit.customLanding ? "" : f.pitCover.value;
+        pit.customLanding=f.pitDestination.value==="location";
+        pit.pitCover=f.pitDestination.value==="lower" ? f.pitCover.value : "";
+        if (f.pitDestination.value==="lower" && (!pit.pitCover || pit.pitCover==="unavailable"))
+          throw new Error("Choose an available lower floor or cover.");
       }
       return {type, ...pit, ...(type==="slidingWall"?{diveMode:f.diveMode.value,diveFeet:f.diveFeet.valueAsNumber || 5,diveMinimum:f.diveMinimum.checked}:{}), gasRadius, activationMethod:form.elements.activationMethod.value,...creationSettings({
         requestSave:form.elements.requestSave.checked,
@@ -427,7 +434,14 @@ export function bindTrapConfiguration(element) {
   const cover = element.querySelector('[name="pitCover"]');
   fillCoverChoices(cover,canvas.scene,canvas.level?.id,canvas.level?.elevation.base,"",true);
   const spikes = element.querySelector("[data-spikes]");
-  const customLanding=element.querySelector('[name="customLanding"]');
+  const destination=element.querySelector('[name="pitDestination"]');
+  const lowerOption=destination.querySelector('[value="lower"]');
+  const lowerRow=element.querySelector('[data-lower-floor]');
+  const locationHint=element.querySelector('[data-location-hint]');
+  const lowerHint=element.querySelector('[data-lower-hint]');
+  lowerOption.disabled=!hasLowerPitFloor(canvas.scene,canvas.level?.id,canvas.level?.elevation.base);
+  for (const option of [...cover.options]) if (!option.value || option.value==="unavailable") option.remove();
+  if (!cover.options.length) lowerOption.disabled=true;
   const spikeSave = spikes.querySelector('[name="spikeSave"]');
   const spikeDC = spikes.querySelector('[name="spikeDC"]');
   const dive=element.querySelector("[data-dive]");
@@ -444,9 +458,14 @@ export function bindTrapConfiguration(element) {
     }
     const pit = ["pit","spikedPit"].includes(type.value);
     cover.closest("[data-pit-destination]").hidden = type.value !== "pit";
-    customLanding.disabled=type.value!=="pit" || !!cover.value;
-    cover.disabled=type.value!=="pit" || customLanding.checked;
-    const lower = type.value === "pit" && !customLanding.checked && !!cover.value;
+    destination.disabled=type.value!=="pit";
+    if (lowerOption.disabled && destination.value==="lower") destination.value="standard";
+    const lower = type.value==="pit" && destination.value==="lower";
+    lowerRow.hidden=!lower; lowerRow.style.display=lower?"":"none";
+    cover.disabled=!lower;
+    for (const [hint,show] of [[locationHint,type.value==="pit" && destination.value==="location"],[lowerHint,lower]]) {
+      hint.hidden=!show; hint.style.display=show?"":"none";
+    }
     guide.textContent = lower && canvas.grid.isSquare
       ? "Click a square or drag across whole squares in any direction. The highlighted area sets the trigger, cover and landing."
       : normalGuide;
@@ -480,8 +499,8 @@ export function bindTrapConfiguration(element) {
     update();
   });
   spikeSave.addEventListener("change",update);
-  cover.addEventListener("change",()=>{if (cover.value) customLanding.checked=false; update();});
-  customLanding.addEventListener("change",()=>{if (customLanding.checked) cover.value=""; update();});
+  destination.addEventListener("change",update);
+  cover.addEventListener("change",update);
   request.addEventListener("change",update);
   update();
 }
