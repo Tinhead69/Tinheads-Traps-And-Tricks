@@ -1,3 +1,19 @@
+# Trap Animator - v0.6.5.3
+
+## Sideways tilting sconces
+
+Map Capture now traces the original torch and its flame separately. Set a wall plate and hinge, choose the tilt side, and adjust cup dimensions. The generated cup tilts in 3D around the wall arm's axis. The arm remains fixed and the flame translates upright with the cup. The same renderer generates the preview and saved atlas. The tile toggles between upright and tilted. Existing captures retain their previous model.
+
+Run `node --test tests/*.mjs`. Live Foundry testing remains outstanding. Check capture alignment, the tilt direction, the preview and saved animation, player interaction, reload and level switching. Painted light remains part of the map. Linked colours and doors remain planned.
+
+# Trap Animator - v0.6.5.2
+
+## Top-down rotating sconce
+
+The user clarified that the rotation pin is directly beneath the flame, viewed from above. The wall plate, arm and flame remain stationary. New captures can generate a fixed metal arm and rotating cup beneath the stationary captured flame. The GM marks the pin and wall plate in Map Capture. Existing captures retain their previous behaviour and must be recreated to use this model.
+
+Run `node --test tests/*.mjs`. Live Foundry verification is outstanding. Check alignment, generated metal, preview, token interaction, reload and level switching. Linked colours and door unlocking remain planned.
+
 # Trap Animator - v0.6.5.1
 
 ## Wall-mounted torch rotation

@@ -8,13 +8,13 @@ Trap Animator adds **Floor Pit**, **Dart Wall**, and **Poison Gas** to Foundry�
 2. Extract the ZIP into your Foundry user data directory’s `Data/modules` folder. The manifest should end up at `Data/modules/trap-animator/module.json`.
 3. Restart Foundry if it was running. Launch your world and enable **Trap Animator** under **Game Settings → Manage Modules**.
 
-## Wall-mounted rotating torches (0.6.5.1)
+## Sideways tilting sconces (0.6.5.3)
 
-As GM, open **Tiles → Create Trick · Rotating Torch** and draw a rectangle around the torch. In Map Capture, use **Draw outline** and **Finish outline** to trace the visible artwork. Set the wall attachment, align the wall line with two clicks and select the outward side. Adjust projection depth and vertical projection, then use **Preview 90° turn** to inspect the motion. Zoom with the wheel or buttons and Shift-drag to pan. Save when satisfied.
+As GM, choose **Tiles → Create Trick · Rotating Torch** and draw around the torch and its wall attachment. In Map Capture, outline the whole original torch, then outline the flame separately inside that outline. Set the fixed wall plate and the hinge beneath the cup. Choose the tilt side relative to the direction from plate to hinge. Adjust the cup radius and height, scrub the angle or use **Preview tilt**, then save.
 
-The mount rotates about the wall normal. Shaded slices approximate the unseen depth from the captured silhouette. Hidden faces cannot be recovered from a single map image. Existing 0.6.5 torches retain their old motion until recreated. Painted light remains part of the map unless included in the outline.
+The generated brass cup tips sideways around the arm's axis. The wall arm stays fixed. The captured flame stays upright and moves with the tipping cup. The painted light on the original map remains in place. The metal is a generated approximation. Capture with enough surrounding space for the tilted cup and flame.
 
-Select the transparent torch tile and use **Rotate torch 90°** in its HUD. Players can Alt-click the visible torch with an owned token nearby. An active GM processes player turns. Keep the generated tile in place. Linked colours and door unlocking remain planned.
+Use **Tilt torch** in the tile HUD or Alt-click the torch with an owned token nearby. A second activation returns it upright. An active GM processes player requests. Existing captures retain their previous behaviour and must be recreated to use the sideways tilt. Linked colours and door unlocking remain planned.
 
 ## Custom pit landings (0.6.4)
 
