@@ -1,3 +1,11 @@
+# Trap Animator - v0.6.5.4
+
+## Torch drawing and preview feedback
+
+Preview tilt now displays a temporary motion guide when capture setup is incomplete and a bright flame can be detected. Click or drag to draw outlines, with visible vertices on a larger preview canvas. Switching tools finishes a valid outline. A detected flame can be selected explicitly. The status and checklist explain which selections remain necessary. Suggested geometry and pixels are not saved. If detection fails, outline the flame manually. The angle slider also previews the motion.
+
+Run `node --test tests/*.mjs`. Live Foundry verification is outstanding.
+
 # Trap Animator - v0.6.5.3
 
 ## Sideways tilting sconces

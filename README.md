@@ -8,9 +8,11 @@ Trap Animator adds **Floor Pit**, **Dart Wall**, and **Poison Gas** to Foundry�
 2. Extract the ZIP into your Foundry user data directory’s `Data/modules` folder. The manifest should end up at `Data/modules/trap-animator/module.json`.
 3. Restart Foundry if it was running. Launch your world and enable **Trap Animator** under **Game Settings → Manage Modules**.
 
-## Sideways tilting sconces (0.6.5.3)
+## Sideways tilting sconces (0.6.5.4)
 
 As GM, choose **Tiles → Create Trick · Rotating Torch** and draw around the torch and its wall attachment. In Map Capture, outline the whole original torch, then outline the flame separately inside that outline. Set the fixed wall plate and the hinge beneath the cup. Choose the tilt side relative to the direction from plate to hinge. Adjust the cup radius and height, scrub the angle or use **Preview tilt**, then save.
+
+Click vertices or drag to outline the original and flame. Switching tools finishes a valid outline automatically. Use **Use detected flame** to select a bright flame automatically, or trace it manually. Preview tilt and the angle slider show a temporary motion guide when possible. Review the setup checklist and set the plate and hinge before saving. Suggested positions are never saved automatically.
 
 The generated brass cup tips sideways around the arm's axis. The wall arm stays fixed. The captured flame stays upright and moves with the tipping cup. The painted light on the original map remains in place. The metal is a generated approximation. Capture with enough surrounding space for the tilted cup and flame.
 

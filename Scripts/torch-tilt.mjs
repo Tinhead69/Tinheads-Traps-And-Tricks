@@ -111,3 +111,55 @@ export function tiltHit(point,spec,flamePoints,angle) {
   if (along>=-spec.radius*.3 && along<=len && Math.abs(across)<=spec.radius*.25) return true;
   return cupFaces(spec,angle).some(f=>inside(point,f.vertices));
 }
+
+// Suggest a temporary preview from bright flame pixels inside the current outline.
+// These suggestions are never saved as capture settings.
+export function suggestTiltGuide(source,outline) {
+  const {width:w,height:h,data}=source;
+  if (!outline || outline.length<3) return null;
+  const inside=(x,y)=>{
+    let hit=false;
+    for (let i=0,j=outline.length-1;i<outline.length;j=i++) {
+      const a=outline[i],b=outline[j];
+      if ((a.y>y)!==(b.y>y) && x<(b.x-a.x)*(y-a.y)/(b.y-a.y)+a.x) hit=!hit;
+    }
+    return hit;
+  };
+  const left=Math.max(0,Math.floor(Math.min(...outline.map(p=>p.x))));
+  const right=Math.min(w,Math.ceil(Math.max(...outline.map(p=>p.x))));
+  const top=Math.max(0,Math.floor(Math.min(...outline.map(p=>p.y))));
+  const bottom=Math.min(h,Math.ceil(Math.max(...outline.map(p=>p.y))));
+  const mask=new Uint8Array(w*h);
+  for (let y=top;y<bottom;y++) for (let x=left;x<right;x++) {
+    const i=4*(y*w+x),r=data[i],g=data[i+1],b=data[i+2];
+    if (data[i+3] && Math.min(r,g)>150 && Math.min(r,g)-b>55 && inside(x+.5,y+.5)) mask[y*w+x]=1;
+  }
+  // Keep the largest connected bright region, avoiding isolated highlights.
+  let best=[];
+  for (let y=top;y<bottom;y++) for (let x=left;x<right;x++) {
+    const start=y*w+x;
+    if (mask[start]!==1) continue;
+    const queue=[start];mask[start]=2;
+    for (let k=0;k<queue.length;k++) {
+      const n=queue[k],px=n%w,py=Math.floor(n/w);
+      for (const m of [px>left?n-1:-1,px+1<right?n+1:-1,py>top?n-w:-1,py+1<bottom?n+w:-1]) {
+        if (m>=0 && mask[m]===1) {mask[m]=2;queue.push(m);}
+      }
+    }
+    if (queue.length>best.length) best=queue;
+  }
+  if (best.length<3) return null;
+  let minX=w,minY=h,maxX=0,maxY=0,xSum=0,ySum=0;
+  const pixels=new Uint8ClampedArray(data.length);
+  for (const n of best) {
+    const x=n%w,y=Math.floor(n/w),i=4*n;
+    minX=Math.min(minX,x);maxX=Math.max(maxX,x);minY=Math.min(minY,y);maxY=Math.max(maxY,y);
+    xSum+=x+.5;ySum+=y+.5;pixels.set(data.subarray(i,i+4),i);
+  }
+  const hinge={x:xSum/best.length,y:ySum/best.length};
+  const radius=Math.max(3,Math.min(60,Math.max(maxX-minX+1,maxY-minY+1)*.48));
+  const plate={x:Math.max(0,left-(hinge.x-left)*.25),y:hinge.y};
+  if (hinge.x-plate.x<1) return null;
+  const points=[{x:minX,y:minY},{x:maxX+1,y:minY},{x:maxX+1,y:maxY+1},{x:minX,y:maxY+1}];
+  return {spec:{hinge,plate,side:1,radius,height:Math.min(80,Math.max(3,radius*1.4))},points,pixels};
+}

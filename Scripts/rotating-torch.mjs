@@ -5,7 +5,7 @@ import { drawTrapArea } from "./trap-creation.mjs";
 import { viewport } from "./map-capture.mjs";
 import {wallBasis,wallDisplayFrame,wallHitPoint} from "./torch-wall-plane.mjs";
 
-import {drawTiltFrame,makeTiltAtlas,tiltBasis,tiltHit} from "./torch-tilt.mjs";
+import {drawTiltFrame,makeTiltAtlas,tiltBasis,tiltHit,suggestTiltGuide} from "./torch-tilt.mjs";
 
 const ID="trap-animator", meshes=new Map(), requests=new Set(), turning=new Set();
 let creating=false;
@@ -81,6 +81,7 @@ async function preview(frame,initial) {
   const sx=image.width/frame.width,sy=image.height/frame.height;
   let outline=initial.map(p=>({x:(p.x-frame.x+frame.width/2)*sx,y:(p.y-frame.y+frame.height/2)*sy}));
   let flamePoints=[],mode="view",draft=[],angle=0,repair,flame,valid=false,animation=null;
+  let guide=null,guideFlame=null,previewing=false,repairError="",flameAuto=false,notice="";
   const spec={hinge:null,plate:null,side:1,radius:10,height:14};
   let zoom=1,cx=image.width/2,cy=image.height/2,camera;
   const content=document.createElement("div");
@@ -89,6 +90,7 @@ async function preview(frame,initial) {
       <button type="button" data-tool="outline">Outline original</button>
       <button type="button" data-tool="flame">Outline flame</button>
       <button type="button" data-tool="finish">Finish outline</button>
+      <button type="button" data-tool="auto">Use detected flame</button>
       <button type="button" data-tool="plate">Set wall plate</button>
       <button type="button" data-tool="hinge">Set hinge</button>
       <button type="button" data-tool="play">Preview tilt</button>
@@ -102,33 +104,69 @@ async function preview(frame,initial) {
       <label>Cup radius <input data-radius type="range" min="3" max="60" value="10"> <span data-radius-value>10 px</span></label>
       <label>Cup height <input data-height type="range" min="3" max="80" value="14"> <span data-height-value>14 px</span></label>
       <label>Preview angle <input data-angle type="range" min="0" max="90" value="0"> <span data-angle-value>0°</span></label>
-    </div><p data-status></p><div data-torch-view style="background:#292929"></div>`;
+    </div><p data-steps aria-live="polite"></p><p data-status aria-live="polite"></p><div data-torch-view style="background:#292929"></div>`;
   const rebuild=()=>{
+    valid=false;repairError="";guide=null;guideFlame=null;
     try {
       repair=imageCanvas(source,torchLayers(source,outline).repair);
-      flame=extractFlame(source,flamePoints,outline);valid=!!flame;
-    } catch(error) {valid=false;}
+      guide=suggestTiltGuide(source,outline);
+      if (guide) guideFlame=imageCanvas(source,guide.pixels);
+      if (flameAuto && guide) {flamePoints=guide.points;flame=guideFlame;valid=true;}
+      else if (!flameAuto) {flame=extractFlame(source,flamePoints,outline);valid=!!flame;}
+    } catch(error) {repairError=error.message || "The original area could not be reconstructed.";}
   };
   const stop=()=>{if (animation!=null) cancelAnimationFrame(animation);animation=null;};
-  const ready=()=>valid && spec.plate && spec.hinge && Math.hypot(spec.plate.x-spec.hinge.x,spec.plate.y-spec.hinge.y)>=1;
+  const ready=()=>!!(valid && spec.plate && spec.hinge && Math.hypot(spec.plate.x-spec.hinge.x,spec.plate.y-spec.hinge.y)>=1);
+  const missing=()=>!valid?"outline the flame or use the detected flame":!spec.plate?"set the wall plate":
+    !spec.hinge?"set the hinge":"set distinct plate and hinge positions";
+  const finishDraft=()=>{
+    if (mode!=="outline" && mode!=="flame") return;
+    if (draft.length>=3) {
+      if (mode==="outline") outline=draft;
+      else {flamePoints=draft;flameAuto=false;}
+      rebuild();
+    } else if (draft.length) notice="Incomplete outline discarded. The previous outline was kept.";
+    draft=[];mode="view";
+  };
   const render=(_event,app)=>{
     const root=app.element,host=root.querySelector("[data-torch-view]"),status=root.querySelector("[data-status]");
-    const view=document.createElement("canvas");view.width=image.width;view.height=image.height;
-    view.style.cssText="display:block;width:auto;height:auto;max-width:100%;max-height:45vh;touch-action:none;margin:auto";
+    const view=document.createElement("canvas");
+    view.width=Math.max(1,Math.round(host.clientWidth || root.clientWidth || image.width));
+    const maxHeight=Math.max(160,Math.min(420,Math.round(window.innerHeight*.42)));
+    view.height=Math.max(160,Math.min(maxHeight,Math.round(view.width*image.height/image.width)));
+    view.style.cssText="display:block;width:100%;height:auto;touch-action:none;pointer-events:auto;user-select:none;cursor:crosshair;margin:auto";
     host.replaceChildren(view);const c=view.getContext("2d");
     const paint=()=>{
-      camera=viewport(view.width,view.height,view.width,view.height,zoom,cx,cy);
+      camera=viewport(image.width,image.height,view.width,view.height,zoom,cx,cy);
       c.setTransform(1,0,0,1,0,0);c.clearRect(0,0,view.width,view.height);
       c.setTransform(camera.scale,0,0,camera.scale,view.width/2-camera.x*camera.scale,view.height/2-camera.y*camera.scale);
       c.drawImage(image,0,0);
-      if (ready() && mode==="view") {c.drawImage(repair,0,0);drawTiltFrame(c,spec,flame,angle);}
-      if (angle===0 || mode!=="view") {
+      const showingGuide=previewing && !ready() && !!guide;
+      if (mode==="view" && (ready() || showingGuide)) {
+        c.drawImage(repair,0,0);
+        const renderSpec=showingGuide ? {...guide.spec,
+          plate:spec.plate??guide.spec.plate,hinge:spec.hinge??guide.spec.hinge,
+          side:spec.side,radius:spec.radius,height:spec.height} : spec;
+        try {tiltBasis(renderSpec);drawTiltFrame(c,renderSpec,showingGuide?guideFlame:flame,angle);}
+        catch {status.textContent="Set distinct wall plate and hinge positions.";return;}
+      }
+      if ((!previewing && angle===0) || mode!=="view") {
         const line=mode==="outline" || mode==="flame"?draft:mode==="flame-done"?flamePoints:outline;
-        c.strokeStyle=mode==="flame"?"#ffe14e":"#ffaf38";c.lineWidth=Math.max(1,view.width/300);
+        c.strokeStyle=mode==="flame"?"#ffe14e":"#ffaf38";c.lineWidth=2/camera.scale;
         if (line.length) {
           c.beginPath();c.moveTo(line[0].x,line[0].y);
           for (const p of line.slice(1)) c.lineTo(p.x,p.y);
           if (mode!=="outline" && mode!=="flame") c.closePath();c.stroke();
+          if (mode==="outline" || mode==="flame") {
+            if (line.length>=3) {
+              c.save();c.globalAlpha=.15;c.fillStyle=c.strokeStyle;c.fill();c.restore();
+            }
+            for (const p of line) {
+              c.beginPath();c.arc(p.x,p.y,4/camera.scale,0,Math.PI*2);
+              c.fillStyle=c.strokeStyle;c.fill();c.strokeStyle="#302000";c.stroke();
+              c.strokeStyle=mode==="flame"?"#ffe14e":"#ffaf38";
+            }
+          }
         }
         for (const p of [spec.plate,spec.hinge].filter(Boolean)) {
           c.beginPath();c.arc(p.x,p.y,Math.max(2,view.width/100),0,2*Math.PI);c.stroke();
@@ -136,56 +174,102 @@ async function preview(frame,initial) {
       }
       root.querySelector("[data-angle]").value=angle;
       root.querySelector("[data-angle-value]").textContent=angle+"°";
-      status.textContent=mode==="outline"?"Trace the whole original torch, then Finish outline.":
-        mode==="flame"?"Trace the flame only, then Finish outline.":
+      root.querySelector("[data-steps]").textContent=
+        "Flame: "+(valid?"set":"needed")+" · Wall plate: "+(spec.plate?"set":"needed")+
+        " · Hinge: "+(spec.hinge?"set":"needed");
+      status.textContent=notice || (mode==="outline"?"Click around the original torch or drag to trace. "+draft.length+" points. Finish outline when done.":
+        mode==="flame"?"Click around the flame or drag to trace. "+draft.length+" points. Finish outline when done.":
         mode==="plate"?"Click the wall plate.":mode==="hinge"?"Click the hinge under the cup.":
-        ready()?"Previewing "+angle+"° sideways tilt. The wall arm stays fixed.":"Trace the flame inside the original outline and set the wall plate and hinge.";
+        repairError?"Preview unavailable. "+repairError:
+        showingGuide?"Suggested motion guide · "+angle+"°. To save, "+missing()+".":
+        ready()?"Previewing "+angle+"° sideways tilt. The wall arm stays fixed.":
+        !guide?"To preview, "+missing()+". No bright flame was detected automatically.":
+        "Preview tilt shows a suggested motion. To save, "+missing()+".");
     };
     const local=e=>{const r=view.getBoundingClientRect();return {x:(e.clientX-r.left)*view.width/r.width,y:(e.clientY-r.top)*view.height/r.height};};
     const magnify=(next,p={x:view.width/2,y:view.height/2})=>{
       const focus=camera.point(p.x,p.y);zoom=Math.max(1,Math.min(16,next));
-      cx=focus.x-(p.x-view.width/2)/zoom;cy=focus.y-(p.y-view.height/2)/zoom;paint();
+      const scale=Math.min(view.width/image.width,view.height/image.height)*zoom;
+      cx=focus.x-(p.x-view.width/2)/scale;cy=focus.y-(p.y-view.height/2)/scale;paint();
     };
     view.addEventListener("wheel",e=>{e.preventDefault();magnify(zoom*(e.deltaY<0?1.5:1/1.5),local(e));},{passive:false});
-    let pan=null,panMoved=false;
+    let pan=null,drawing=null;
+    const imagePoint=e=>{
+      const q=local(e);return camera.point(q.x,q.y);
+    };
+    const inImage=p=>p.x>=0 && p.y>=0 && p.x<image.width && p.y<image.height;
     view.addEventListener("pointerdown",e=>{
-      if (!e.shiftKey && e.button!==1) {panMoved=false;return;}
-      e.preventDefault();pan={p:local(e),x:camera.x,y:camera.y};panMoved=true;view.setPointerCapture(e.pointerId);
-    });
-    view.addEventListener("pointermove",e=>{
-      if (!pan) return;
-      const p=local(e);cx=pan.x+(pan.p.x-p.x)/zoom;cy=pan.y+(pan.p.y-p.y)/zoom;paint();
-    });
-    for (const event of ["pointerup","pointercancel"]) view.addEventListener(event,()=>{pan=null;});
-    view.addEventListener("click",e=>{
-      if (panMoved) {panMoved=false;return;}
+      if (e.button!==0 && e.button!==1) return;
       const q=local(e),p=camera.point(q.x,q.y);
-      if (p.x<0 || p.y<0 || p.x>=image.width || p.y>=image.height) return;
-      if (mode==="outline" || mode==="flame") draft.push(p);
-      else if (mode==="plate" || mode==="hinge") {spec[mode]=p;mode="view";}
+      if (e.shiftKey || e.button===1) {
+        e.preventDefault();pan={id:e.pointerId,p:q,x:camera.x,y:camera.y};
+        view.setPointerCapture(e.pointerId);return;
+      }
+      if (!inImage(p)) return;
+      e.preventDefault();e.stopPropagation();notice="";
+      if (mode==="outline" || mode==="flame") {
+        draft.push(p);drawing={id:e.pointerId,last:q};
+        view.setPointerCapture(e.pointerId);
+      } else if (mode==="plate" || mode==="hinge") {
+        spec[mode]=p;mode="view";
+      }
       paint();
     });
+    view.addEventListener("pointermove",e=>{
+      const q=local(e);
+      if (pan && pan.id===e.pointerId) {
+        cx=pan.x+(pan.p.x-q.x)/camera.scale;cy=pan.y+(pan.p.y-q.y)/camera.scale;paint();return;
+      }
+      if (!drawing || drawing.id!==e.pointerId) return;
+      if (Math.hypot(q.x-drawing.last.x,q.y-drawing.last.y)<4) return;
+      const p=camera.point(q.x,q.y);
+      if (inImage(p)) {draft.push(p);drawing.last=q;paint();}
+    });
+    const endPointer=e=>{
+      if (pan?.id===e.pointerId) pan=null;
+      if (drawing?.id===e.pointerId) drawing=null;
+    };
+    for (const event of ["pointerup","pointercancel","lostpointercapture"]) view.addEventListener(event,endPointer);
     for (const button of root.querySelectorAll("[data-tool]")) button.addEventListener("click",()=>{
-      const tool=button.dataset.tool;stop();
+      const tool=button.dataset.tool;stop();notice="";
       if (tool==="zoom-in") return magnify(zoom*2);
       if (tool==="zoom-out") return magnify(zoom/2);
-      if (tool==="fit") {zoom=1;cx=view.width/2;cy=view.height/2;}
-      if (tool==="outline" || tool==="flame") {mode=tool;draft=[];angle=0;}
-      if (tool==="finish" && draft.length>=3 && (mode==="outline" || mode==="flame")) {
-        if (mode==="outline") outline=draft;else flamePoints=draft;
-        mode="view";angle=0;rebuild();
+      if (tool==="fit") {zoom=1;cx=image.width/2;cy=image.height/2;}
+      if (tool==="finish") {
+        if ((mode==="outline" || mode==="flame") && draft.length<3)
+          notice="Click at least three points to finish this outline.";
+        else {finishDraft();angle=0;previewing=false;}
       }
-      if (tool==="plate" || tool==="hinge") {mode=tool;angle=0;}
-      if (tool==="reset") {mode="view";angle=0;}
-      if (tool==="play" && ready() && mode==="view") {
-        const start=angle,target=angle>=89?0:90,time=performance.now();
-        const tick=now=>{
-          if (!view.isConnected) {stop();return;}
-          const t=Math.min(1,(now-time)/450);
-          angle=Math.round(start+(target-start)*t);paint();
-          animation=t<1?requestAnimationFrame(tick):null;
-        };
-        animation=requestAnimationFrame(tick);
+      if (tool==="outline" || tool==="flame") {
+        finishDraft();mode=tool;draft=[];angle=0;previewing=false;
+      }
+      if (tool==="auto") {
+        finishDraft();
+        if (guide) {flamePoints=guide.points;flameAuto=true;flame=guideFlame;valid=true;
+          notice="Detected flame selected. Check the preview before saving.";}
+        else notice="No bright flame detected. Use Outline flame to trace it.";
+        angle=0;previewing=false;
+      }
+      if (tool==="plate" || tool==="hinge") {
+        finishDraft();mode=tool;angle=0;previewing=false;
+      }
+      if (tool==="reset") {finishDraft();mode="view";angle=0;previewing=false;}
+      if (tool==="play") {
+        finishDraft();mode="view";
+        if (!ready() && !guide) {
+          notice="Preview unavailable. "+missing()+".";
+          ui.notifications.warn(notice);
+        } else {
+          previewing=true;
+          const start=angle,target=angle>=89?0:90,time=performance.now();
+          const tick=now=>{
+            if (!view.isConnected) {stop();return;}
+            const t=Math.min(1,(now-time)/450);
+            angle=Math.round(start+(target-start)*t);paint();
+            animation=t<1?requestAnimationFrame(tick):null;
+          };
+          animation=requestAnimationFrame(tick);
+        }
       }
       paint();
     });
@@ -193,7 +277,9 @@ async function preview(frame,initial) {
     for (const key of ["radius","height"]) root.querySelector("[data-"+key+"]").addEventListener("input",e=>{
       stop();spec[key]=+e.target.value;root.querySelector("[data-"+key+"-value]").textContent=spec[key]+" px";paint();
     });
-    root.querySelector("[data-angle]").addEventListener("input",e=>{stop();angle=+e.target.value;paint();});
+    root.querySelector("[data-angle]").addEventListener("input",e=>{
+      stop();notice="";finishDraft();mode="view";angle=+e.target.value;previewing=true;paint();
+    });
     paint();
   };
   const result=await foundry.applications.api.DialogV2.wait({
