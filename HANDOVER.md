@@ -1,4 +1,16 @@
-# Trap Animator - v0.6.5.4
+# Trap Animator - Handover, 22 December 2026
+
+## Next session — custom torch replacement
+
+Pause the Map Capture approach. The user found the capture workflow too much and it did not work reliably in Foundry. The next direction is to replace the map torch visually with our own custom torch.
+
+The current generated image is a starting point. It looks like it has a cantilever arm, which the user does not want. Aim for a traditional wall torch with a simple wall-mounted holder and no projecting cantilever arm. Review a visual preview with the user before committing to the final appearance.
+
+Preserve the intended motion from the discussion. The wall attachment stays fixed, the torch holder tilts sideways from the plane of the torch, and the flame stays upright as it moves with the holder. The exact shape and motion can be refined next session. Plan how to cover or remove the original painted torch so it does not show through.
+
+Current published checkpoint is v0.6.5.4. No custom replacement has been implemented yet. The existing preview and capture work remains available for reference. Linked lamp colours and door unlocking remain future work.
+
+# Previous checkpoint — v0.6.5.4
 
 ## Torch drawing and preview feedback
 
