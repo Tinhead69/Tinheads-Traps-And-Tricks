@@ -8,11 +8,13 @@ Trap Animator adds **Floor Pit**, **Dart Wall**, and **Poison Gas** to Foundry�
 2. Extract the ZIP into your Foundry user data directory’s `Data/modules` folder. The manifest should end up at `Data/modules/trap-animator/module.json`.
 3. Restart Foundry if it was running. Launch your world and enable **Trap Animator** under **Game Settings → Manage Modules**.
 
-## Rotating torches (0.6.5)
+## Wall-mounted rotating torches (0.6.5.1)
 
-As GM, open **Tiles → Create Trick · Rotating Torch** and draw a rectangle around the torch. In Map Capture, use **Draw outline** to trace its visible artwork, then **Finish outline**. Use **Set pivot** to choose the rotation centre and **Preview 90° turn** to inspect the reconstructed background and motion. Zoom with the wheel or buttons and Shift-drag to pan. Save the torch when satisfied.
+As GM, open **Tiles → Create Trick · Rotating Torch** and draw a rectangle around the torch. In Map Capture, use **Draw outline** and **Finish outline** to trace the visible artwork. Set the wall attachment, align the wall line with two clicks and select the outward side. Adjust projection depth and vertical projection, then use **Preview 90° turn** to inspect the motion. Zoom with the wheel or buttons and Shift-drag to pan. Save when satisfied.
 
-Select the transparent torch tile and use **Rotate torch 90°** in its HUD. Players can Alt-click the visible torch with an owned token nearby. An active GM is required to process player turns. Keep the generated tile in place. The first stage rotates the captured artwork; linked colours and door unlocking are planned for a later stage. Painted light on the map remains part of the background unless included in the outline.
+The mount rotates about the wall normal. Shaded slices approximate the unseen depth from the captured silhouette. Hidden faces cannot be recovered from a single map image. Existing 0.6.5 torches retain their old motion until recreated. Painted light remains part of the map unless included in the outline.
+
+Select the transparent torch tile and use **Rotate torch 90°** in its HUD. Players can Alt-click the visible torch with an owned token nearby. An active GM processes player turns. Keep the generated tile in place. Linked colours and door unlocking remain planned.
 
 ## Custom pit landings (0.6.4)
 

@@ -1,4 +1,12 @@
-# Trap Animator - v0.6.5
+# Trap Animator - v0.6.5.1
+
+## Wall-mounted torch rotation
+
+New torch captures use a projected wall plane. Set the fixed wall attachment, align the wall line, select the outward side and adjust projection depth and vertical projection in the preview. The animation rotates around the wall normal and uses shaded slices of the captured silhouette to approximate depth. The original capture remains at rest at 0°. Existing v0.6.5 torches retain their original behaviour and need to be recreated to use the new model.
+
+A single map image cannot reveal hidden surfaces. Inspect the preview for background contamination and adjust the outline. Live Foundry testing remains outstanding, including texture persistence, tile HUD rotation, player interaction, reload and level switching. The colour links and door solution remain to be implemented.
+
+# Earlier checkpoint · v0.6.5
 
 ## Rotating torch capture
 

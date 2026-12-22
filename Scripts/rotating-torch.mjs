@@ -3,6 +3,7 @@ import { reconstruct } from "./floor-reconstruction.mjs";
 import { trapDialog } from "./trap-dialog.mjs";
 import { drawTrapArea } from "./trap-creation.mjs";
 import { viewport } from "./map-capture.mjs";
+import {wallBasis,shadeTorch,drawWallTorch,makeWallAtlas,wallDisplayFrame,wallHitPoint} from "./torch-wall-plane.mjs";
 
 const ID="trap-animator", meshes=new Map(), requests=new Set(), turning=new Set();
 let creating=false;
@@ -61,24 +62,32 @@ async function preview(frame,initial) {
   const sx=image.width/frame.width,sy=image.height/frame.height;
   let points=initial.map(p=>({x:(p.x-frame.x+frame.width/2)*sx,y:(p.y-frame.y+frame.height/2)*sy}));
   let pivot={x:image.width/2,y:image.height/2},mode="view",draft=[],angle=0,layers;
+  const wall={...pivot,angle:0,side:1,depth:8,verticalScale:0.65};
   const content=document.createElement("div");
-  content.innerHTML=`<p>Outline the torch, then choose its rotation centre. Include the handle or lamp head you want to turn.</p>
+  content.innerHTML=`<p>Outline the torch. Set the wall attachment and align the wall line with the wall. Choose the outward side and adjust the projection to match the map.</p>
     <div style="display:flex;gap:4px;flex-wrap:wrap">
       <button type="button" data-tool="outline">Draw outline</button>
       <button type="button" data-tool="finish">Finish outline</button>
-      <button type="button" data-tool="pivot">Set pivot</button>
+      <button type="button" data-tool="pivot">Set wall attachment</button>
+      <button type="button" data-tool="wall">Align wall line</button>
       <button type="button" data-tool="turn">Preview 90° turn</button>
       <button type="button" data-tool="reset">Reset preview</button>
       <button type="button" data-tool="zoom-in">Zoom +</button>
       <button type="button" data-tool="zoom-out">Zoom −</button>
       <button type="button" data-tool="fit">Fit</button>
+    </div>
+    <div style="display:grid;gap:4px;margin-top:8px">
+      <label>Wall angle <input data-wall-angle type="number" min="-180" max="180" value="0" step="1" style="width:5em"> °</label>
+      <label>Outward side <select data-side><option value="1">Right of wall direction</option><option value="-1">Left of wall direction</option></select></label>
+      <label>Projection depth <input data-depth type="range" min="0" max="24" value="8"> <span data-depth-value>8 px</span></label>
+      <label>Vertical projection <input data-scale type="range" min="0.15" max="1" step="0.05" value="0.65"> <span data-scale-value>0.65</span></label>
     </div><p data-status></p><div data-torch-view style="background:#292929"></div>`;
-  let view,draw=()=>{},valid=false,repair,sprite;
+  let view,draw=()=>{},valid=false,repair,sprite,shade;
   let zoom=1,cx=image.width/2,cy=image.height/2,camera;
   const rebuild=()=>{
     try {
       layers=torchLayers(source,points);
-      repair=imageCanvas(source,layers.repair);sprite=imageCanvas(source,layers.sprite);
+      repair=imageCanvas(source,layers.repair);sprite=imageCanvas(source,layers.sprite);shade=shadeTorch(sprite);
       valid=true;
     } catch(error) {valid=false;}
   };
@@ -94,9 +103,9 @@ async function preview(frame,initial) {
       c.setTransform(1,0,0,1,0,0);c.clearRect(0,0,view.width,view.height);
       c.setTransform(camera.scale,0,0,camera.scale,view.width/2-camera.x*camera.scale,view.height/2-camera.y*camera.scale);
       c.drawImage(image,0,0);
-      if (valid && angle) {
-        c.drawImage(repair,0,0);c.save();c.translate(pivot.x,pivot.y);
-        c.rotate(angle*radians);c.drawImage(sprite,-pivot.x,-pivot.y);c.restore();
+      if (valid) {
+        c.drawImage(repair,0,0);
+        drawWallTorch(c,sprite,shade,wall,angle);
       }
       if (!angle || mode!=="view") {
         const line=mode==="outline"?draft:points;
@@ -107,11 +116,17 @@ async function preview(frame,initial) {
           if (mode!=="outline") c.closePath();
           c.stroke();
         }
-        c.beginPath();c.arc(pivot.x,pivot.y,Math.max(2,view.width/100),0,2*Math.PI);c.stroke();
+        const basis=wallBasis(wall),length=Math.max(view.width,view.height);
+        c.beginPath();c.moveTo(wall.x-basis.tx*length,wall.y-basis.ty*length);
+        c.lineTo(wall.x+basis.tx*length,wall.y+basis.ty*length);c.stroke();
+        c.beginPath();c.moveTo(wall.x,wall.y);
+        c.lineTo(wall.x+basis.nx*length/12,wall.y+basis.ny*length/12);c.stroke();
+        c.beginPath();c.arc(wall.x,wall.y,Math.max(2,view.width/100),0,2*Math.PI);c.stroke();
       }
       status.textContent=mode==="outline" ? "Click around the torch, then Finish outline." :
-        mode==="pivot" ? "Click the rotation centre." :
-        valid ? "Rotation preview: "+angle+"°" : "Adjust the outline to include usable floor samples.";
+        mode==="pivot" ? "Click the fixed attachment on the wall." :
+        mode==="wall" ? "Click two points along the wall to set its direction." :
+        valid ? "Wall-plane rotation: "+angle+"°. The arrow points out from the wall." : "Adjust the outline to include usable floor samples.";
     };
     draw=paint;
     const local=e=>{
@@ -140,7 +155,18 @@ async function preview(frame,initial) {
       if (panMoved) {panMoved=false;return;}
       const p=camera.point(local(e).x,local(e).y);
       if (mode==="outline") draft.push(p);
-      else if (mode==="pivot") {pivot=p;mode="view";}
+      else if (mode==="pivot") {pivot=p;wall.x=p.x;wall.y=p.y;mode="view";}
+      else if (mode==="wall") {
+        draft.push(p);
+        if (draft.length===2) {
+          if (Math.hypot(draft[1].x-draft[0].x,draft[1].y-draft[0].y)>1) {
+            wall.angle=Math.atan2(draft[1].y-draft[0].y,draft[1].x-draft[0].x)*180/Math.PI;
+            root.querySelector("[data-wall-angle]").value=wall.angle.toFixed(1);
+            mode="view";
+          }
+          draft=[];
+        }
+      }
       paint();
     });
     for (const button of root.querySelectorAll("[data-tool]")) button.addEventListener("click",()=>{
@@ -153,9 +179,21 @@ async function preview(frame,initial) {
         points=draft;mode="view";angle=0;rebuild();
       }
       if (tool==="pivot") {mode="pivot";angle=0;}
+      if (tool==="wall") {mode="wall";draft=[];angle=0;}
       if (tool==="turn" && valid && mode==="view") angle=(angle+90)%360;
       if (tool==="reset") {mode="view";angle=0;}
       paint();
+    });
+    root.querySelector("[data-wall-angle]").addEventListener("input",e=>{
+      if (e.target.value!=="" && Number.isFinite(+e.target.value)) wall.angle=+e.target.value;
+      paint();
+    });
+    root.querySelector("[data-side]").addEventListener("change",e=>{wall.side=+e.target.value;paint();});
+    root.querySelector("[data-depth]").addEventListener("input",e=>{
+      wall.depth=+e.target.value;root.querySelector("[data-depth-value]").textContent=wall.depth+" px";paint();
+    });
+    root.querySelector("[data-scale]").addEventListener("input",e=>{
+      wall.verticalScale=+e.target.value;root.querySelector("[data-scale-value]").textContent=wall.verticalScale;paint();
     });
     paint();
   };
@@ -163,7 +201,7 @@ async function preview(frame,initial) {
     ...trapDialog(560),window:{title:"Map Capture · Rotating torch"},content,render,rejectClose:false,
     buttons:[{action:"save",label:"Save torch",callback:()=>{
       if (!valid || mode!=="view") {ui.notifications.warn("Finish a valid torch outline first.");return null;}
-      return {points,pivot,layers,width:image.width,height:image.height};
+      return {points,pivot,wall:{...wall},layers,width:image.width,height:image.height};
     }},{action:"cancel",label:"Cancel",default:true,callback:()=>null}]
   });
   return result;
@@ -194,13 +232,16 @@ async function createTorch() {
   const choice=await preview(frame,[{x,y},{x:r,y},{x:r,y:b},{x,y:b}]);
   if (!choice || !canvas.ready || canvas.scene!==scene || canvas.level!==level) return;
   const name="torch-"+foundry.utils.randomID();
+  const front=imageCanvas(choice,choice.layers.sprite);
+  const atlas=makeWallAtlas(front,shadeTorch(front),choice.points,choice.wall);
   const [sprite,repair]=await Promise.all([
-    upload(imageCanvas(choice,choice.layers.sprite),name+"-sprite"),
+    upload(atlas.canvas,name+"-wall-atlas"),
     upload(imageCanvas(choice,choice.layers.repair),name+"-repair")
   ]);
   if (!canvas.ready || canvas.scene!==scene || canvas.level!==level) return;
   const savedFrame={...frame,sort:0,imageWidth:choice.width,imageHeight:choice.height};
-  const data={frame:savedFrame,pivot:choice.pivot,points:choice.points,sprite,repair,turns:0,levelId:level?.id??null};
+  const data={frame:savedFrame,pivot:choice.pivot,points:choice.points,sprite,repair,
+    model:"wall-plane",wall:choice.wall,atlas:atlas.layout,turns:0,levelId:level?.id??null};
   await scene.createEmbeddedDocuments("Tile",[{name:"Rotating Torch",x:frame.x,y:frame.y,
     width:frame.width,height:frame.height,anchorX:0.5,anchorY:0.5,elevation:frame.elevation,
     texture:{src:`modules/${ID}/art/transparent.svg`,fit:"fill"},flags:{[ID]:{rotatingTorch:data}}}]);
@@ -212,9 +253,15 @@ function clear(id) {
   if (!entry) return;
   if (entry.animation!=null) cancelAnimationFrame(entry.animation);
   for (const mesh of [entry.floor,entry.sprite]) if (mesh && !mesh.destroyed) mesh.destroy();
+  for (const texture of entry.frames??[]) texture.destroy(false);
 }
 
 function pose(entry,data,angle) {
+  if (data.model==="wall-plane") {
+    const index=Math.round(angle/360*data.atlas.count)%data.atlas.count;
+    if (entry.frames?.[index]) entry.sprite.texture=entry.frames[index];
+    return;
+  }
   const p=torchPose(data.frame,data.pivot,angle);
   entry.sprite.position.set(p.x,p.y);entry.sprite.rotation=p.rotation;
 }
@@ -252,7 +299,16 @@ async function sync(tile,animate=false) {
       m.sort=Number.MAX_SAFE_INTEGER;m.zIndex=z;canvas.primary.addChild(m);return m;
     };
     entry.floor=make(floor,0);entry.floor.position.set(data.frame.x,data.frame.y);
-    entry.sprite=make(torch,1);pose(entry,data,entry.angle);
+    if (data.model==="wall-plane") {
+      const a=data.atlas;
+      entry.frames=Array.from({length:a.count},(_,i)=>new PIXI.Texture(torch.baseTexture,
+        new PIXI.Rectangle(i%a.cols*a.cellWidth,Math.floor(i/a.cols)*a.cellHeight,a.cellWidth,a.cellHeight)));
+      const display=wallDisplayFrame(data.frame,a);
+      entry.sprite=make(entry.frames[0],1);
+      entry.sprite.resize(display.width,display.height);
+      entry.sprite.position.set(display.x,display.y);
+    } else entry.sprite=make(torch,1);
+    pose(entry,data,entry.angle);
   } catch(error) {if (meshes.get(id)===entry) clear(id);console.error("Trap Animator | Torch display",error);}
 }
 
@@ -322,6 +378,17 @@ Hooks.on("canvasReady",()=>{
     const tile=[...canvas.scene.tiles].find(t=>{
       const d=t.getFlag(ID,"rotatingTorch");
       if (!d || t.hidden || d.levelId!==(canvas.level?.id??null)) return false;
+      if (d.model==="wall-plane") {
+        for (const depth of [0,d.wall.depth/2,d.wall.depth]) {
+          // Undo the projected depth offset before testing the front silhouette.
+          const basis=wallBasis(d.wall);
+          const shifted={x:p.x-(basis.nx*(depth-d.wall.depth))*d.frame.width/d.frame.imageWidth,
+            y:p.y-(basis.ny*(depth-d.wall.depth))*d.frame.height/d.frame.imageHeight};
+          const hit=wallHitPoint(d.frame,d.wall,d.turns*90,shifted);
+          if (insidePolygon(hit.x,hit.y,d.points)) return true;
+        }
+        return false;
+      }
       const pose=torchPose(d.frame,d.pivot,d.turns*90),dx=p.x-pose.x,dy=p.y-pose.y;
       const c=Math.cos(pose.rotation),s=Math.sin(pose.rotation);
       const x=(dx*c+dy*s+d.frame.width/2)*d.frame.imageWidth/d.frame.width;
