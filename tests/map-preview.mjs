@@ -275,3 +275,25 @@ const vertical=pivotLayout({width:300,rotation:Math.PI/2},{
   mask:{left:310,right:590,top:317,bottom:348}});
 assert.deepEqual([vertical.floor.x,vertical.floor.y,vertical.depth],[97.5,200,36]);
 console.log("Pivot preview, cancellation, upload failure, save, edit, level filtering, reload and removal passed");
+
+// The retracting editor uses the same capture and saves a native slide.
+context.rect=()=>{};
+context.clip=()=>{};
+direction.options=[{},{}];
+foundry.applications.api.DialogV2.wait=async ({render,buttons})=>{
+  render({}, {element:form});
+  assert.equal(direction.options[0].textContent,"Right");
+  assert.equal(direction.options[1].textContent,"Left");
+  direction.value="-1";
+  seconds.value=2;
+  actions[0].fire("click");
+  actions[1].fire("click");
+  return buttons.find(b=>b.action==="save").callback();
+};
+await configure(wall,scene,"upper","retract");
+assert.equal(wall.animation.type,"slide");
+assert.equal(wall.animation.direction,-1);
+assert.equal(saved.mode,"retract");
+assert.ok(saved.clipDepth>0);
+assert.deepEqual(saved.original,original);
+console.log("Retracting door editor and persistence passed");

@@ -1,4 +1,14 @@
-# Trap Animator - Handover, 22 December 2026
+# Trap Animator - Handover, 23 December 2026
+
+## v0.6.6 · Retracting secret doors (local implementation)
+
+Tiles → Create Trick · Retracting Secret Door selects an existing Foundry secret door and opens the shared Map Capture editor. Choose the direction and duration, preview the opening and closing, then save. The artwork slides beneath a fixed clip at the opening, revealing the reconstructed floor without squashing the texture. Horizontal and vertical doors follow their wall axis, and diagonal doors slide along the wall angle.
+
+The effect uses Foundry's native Slide animation and a module-managed clip. Pivot Wall remains available. Removing the effect restores the previous animation. The wall remains the native secret door.
+
+Run `node --test tests/*.mjs`. Live Foundry v14 testing is outstanding. Check both directions on horizontal, vertical and diagonal doors, preview versus actual motion, player visibility, open-state reload, level switching and removal. The local checkout's Git metadata still points to the older commit after the GitHub files were downloaded. No GitHub push has been made.
+
+# Previous handover — 22 December 2026
 
 ## Next session — custom torch replacement
 

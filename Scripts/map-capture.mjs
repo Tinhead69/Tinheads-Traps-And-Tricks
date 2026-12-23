@@ -1,6 +1,7 @@
 import {captureArtwork} from "./tile-snapshot.mjs";
 import {mountPreview,trapDialog} from "./trap-dialog.mjs";
 import {reconstruct} from "./floor-reconstruction.mjs";
+import {drawRetractingPanel,slideDirection} from "./door-retraction.mjs";
 
 // Cardinal doors keep their scene orientation. Straighten diagonals for editing.
 export function previewOrientation(w,h,rotation) {
@@ -128,11 +129,15 @@ export async function previewCapture(door,grid,pivot=null) {
       ctx.imageSmoothingEnabled=camera.scale<1;
       ctx.drawImage(buffer,0,0);
       if (tab==="pivot" && panel) {
+        if (pivot?.mode==="retract") {
+          drawRetractingPanel(ctx,panel,door,frame,source,mask,Number(form.elements.direction.value),angle);
+        } else {
         ctx.save();
         ctx.translate(w/2,h/2);
         ctx.rotate(angle);
         ctx.drawImage(panel,-w/2,-h/2);
         ctx.restore();
+        }
       }
       if (tab==="original") {
         ctx.lineWidth=1.5/camera.scale;
@@ -350,6 +355,10 @@ export async function previewCapture(door,grid,pivot=null) {
       const {direction,seconds}=form.elements;
       const prior=pivot.previous;
       direction.value=String(prior?.direction??1);
+      if (pivot.mode==="retract") {
+        direction.options[0].textContent=slideDirection(door.rotation,1);
+        direction.options[1].textContent=slideDirection(door.rotation,-1);
+      }
       seconds.value=String((prior?.duration??3000)/1000);
       const saved=prior?.capture;
       if (saved) {
@@ -369,7 +378,7 @@ export async function previewCapture(door,grid,pivot=null) {
       }
       function preview(action) {
         if (!form.reportValidity()) return;
-        const end=Number(direction.value)*Math.PI/2;
+        const end=pivot.mode==="retract" ? 1 : Number(direction.value)*Math.PI/2;
         angle=action==="open" ? end : 0;
         tab="pivot";
         show();
@@ -393,7 +402,7 @@ export async function previewCapture(door,grid,pivot=null) {
           ui.notifications.warn(status.textContent);
           return null;
         }
-        return {frame,mask,source,result,direction:Number(direction.value),
+        return {frame,mask,source,result,direction:Number(direction.value),mode:pivot.mode??"pivot",
           duration:Math.round(seconds.valueAsNumber*1000),
           capture:{width:w,height:h,mask,alignment:alignment.value,customAngle:customAngle.valueAsNumber,sampling:sampling.value}};
       };
@@ -434,9 +443,9 @@ export async function previewCapture(door,grid,pivot=null) {
         <div class="form-group"><label>Floor source</label><select name="sampling"><option value="auto">Automatic · Meet at centre</option><option value="a">A · Above</option><option value="b">B · Below</option></select></div>
         <p data-map-status role="status" class="hint"></p>
         <button type="button" data-map-reset>Reset mask</button>
-        ${pivot ? `<fieldset><legend>Secret door · Centre pivot 90°</legend>
+        ${pivot ? `<fieldset><legend>${pivot.mode==="retract" ? "Retracting secret door" : "Secret door · Centre pivot 90°"}</legend>
         <div class="form-group"><label>Opening</label>
-          <select name="direction"><option value="1">Clockwise</option><option value="-1">Anticlockwise</option></select>
+          <select name="direction"><option value="1">${pivot.mode==="retract" ? "Forward" : "Clockwise"}</option><option value="-1">${pivot.mode==="retract" ? "Reverse" : "Anticlockwise"}</option></select>
           <input type="number" name="seconds" value="3" min="0.1" step="0.1" required style="max-width:5em" aria-label="Duration in seconds"> seconds</div>
         <div style="display:flex;gap:4px">
           <button type="button" data-pivot-action="closed">Closed</button>
@@ -458,10 +467,10 @@ export async function previewCapture(door,grid,pivot=null) {
       }
     }
     return await foundry.applications.api.DialogV2.wait({
-      ...trapDialog(650),window:{title:"Map Capture · Secret door pivot"},modal:false,rejectClose:false,content,
+      ...trapDialog(650),window:{title:pivot?.mode==="retract" ? "Map Capture · Retracting secret door" : "Map Capture · Secret door pivot"},modal:false,rejectClose:false,content,
       render,buttons:[
-        ...(pivot ? [{action:"save",label:pivot.previous?"Update pivot":"Save pivot",callback:()=>readPivot?.()}] : []),
-        ...(pivot?.previous ? [{action:"remove",label:"Remove pivot",callback:()=>"remove"}] : []),
+        ...(pivot ? [{action:"save",label:pivot.mode==="retract" ? "Save sliding door" : pivot.previous?"Update pivot":"Save pivot",callback:()=>readPivot?.()}] : []),
+        ...(pivot?.previous ? [{action:"remove",label:"Remove door effect",callback:()=>"remove"}] : []),
         {action:"close",label:"Close",default:true,callback:()=>null}]
     });
   } finally {

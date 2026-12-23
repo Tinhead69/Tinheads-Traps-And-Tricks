@@ -1,5 +1,6 @@
 import { encodeSnapshot } from "./tile-snapshot.mjs";
 import { previewCapture } from "./map-capture.mjs";
+import {openingCorners,panelDepth} from "./door-retraction.mjs";
 
 const ID="trap-animator";
 let busy=false;
@@ -86,13 +87,13 @@ export function selectDoor(scene,level,title) {
   });
 }
 
-export function pivotUpdate(wall,texture,{direction,duration,thickness}) {
+export function pivotUpdate(wall,texture,{direction,duration,thickness,mode="pivot"}) {
   if (!texture || ![1,-1].includes(direction) || !Number.isInteger(duration) || duration<=0
-    || !Number.isFinite(thickness) || thickness<=0) throw new Error("Check the pivot wall settings.");
+    || !Number.isFinite(thickness) || thickness<=0 || !["pivot","retract"].includes(mode)) throw new Error("Check the door settings.");
   const previous=wall.getFlag(ID,"pivotWall");
   const original=previous ? previous.original : wall.toObject().animation ?? null;
-  return {animation:{type:"swivel",strength:1,direction,duration,texture,double:false,flip:false},
-    ["flags."+ID+".pivotWall"]:{original,thickness,direction,duration}};
+  return {animation:{type:mode==="retract"?"slide":"swivel",strength:1,direction,duration,texture,double:false,flip:false},
+    ["flags."+ID+".pivotWall"]:{original,thickness,direction,duration,...(mode==="retract"?{mode}:{})}};
 }
 
 export function restorePivot(previous) {
@@ -147,7 +148,7 @@ async function upload(image,name) {
   return result.path;
 }
 
-export async function configure(wall,scene,level) {
+export async function configure(wall,scene,level,mode="pivot") {
   const previous=wall.getFlag(ID,"pivotWall");
   const endpoints=Array.from(wall.c);
   const before=JSON.stringify([previous,wall.toObject().animation,Array.from(wall.levels??[])]);
@@ -158,7 +159,7 @@ export async function configure(wall,scene,level) {
       || before!==JSON.stringify([wall.getFlag(ID,"pivotWall"),wall.toObject().animation,Array.from(wall.levels??[])]))
       throw new Error("The door or viewed level changed. Select the secret door again.");
   };
-  const choice=await previewCapture(door,scene.grid.size,{previous});
+  const choice=await previewCapture(door,scene.grid.size,{previous,mode});
   if (!choice) return;
   assertCurrent();
   if (choice==="remove") {
@@ -169,17 +170,57 @@ export async function configure(wall,scene,level) {
   const name="pivot-"+wall.id+"-"+foundry.utils.randomID();
   const [texture,src]=await Promise.all([upload(panel,name+"-panel"),upload(floor,name+"-floor")]);
   assertCurrent();
-  const update=pivotUpdate(wall,texture,{...choice,thickness:layout.height});
+  const update=pivotUpdate(wall,texture,{...choice,mode,thickness:layout.height});
   Object.assign(update["flags."+ID+".pivotWall"],{
-    capture:choice.capture, floor:{...layout.floor,src,level:level??null,endpoints,texture}
+    capture:choice.capture, floor:{...layout.floor,src,level:level??null,endpoints,texture},
+    ...(mode==="retract"?{clipDepth:panelDepth(door,choice.frame,choice.mask,choice.source)}:{})
   });
   await wall.update(update);
-  ui.notifications.info("Pivot saved. Open and close the secret door as GM.");
+  ui.notifications.info("Door effect saved. Open and close the secret door as GM.");
 }
 
 // Draw the repair as a non-interactive floor overlay, never a permanent tile.
 // It is deliberately outside the artwork captured by the map editor.
 const repairs=new Map();
+const clips=new Map();
+function clearClip(id) {
+  const current=clips.get(id);
+  clips.delete(id);
+  if (!current) return;
+  for (const {mesh,clip} of current) {
+    if (!mesh.destroyed && mesh.mask===clip) mesh.mask=null;
+    if (!clip.destroyed) clip.destroy();
+  }
+}
+
+// Native Slide translates the texture at full size. A stationary mask at the
+// opening crops it as it moves, preserving the artwork's proportions.
+export function syncClip(wall) {
+  if (wall.parent!==canvas.scene) return;
+  const flag=wall.getFlag(ID,"pivotWall"), id=wall.id;
+  const valid=flag?.mode==="retract" && flag.floor?.level===(canvas.level?.id??null)
+    && wall.animation?.type==="slide" && wall.animation.texture===flag.floor.texture
+    && flag.floor.endpoints.every((n,i)=>wall.c[i]===n)
+    && available(wall,canvas.level?.id) && Number.isFinite(flag.clipDepth) && flag.clipDepth>0;
+  const meshes=valid ? [...(wall.object?.doorMeshes??[])].filter(m=>!m.destroyed && m.parent) : [];
+  const current=clips.get(id);
+  const geometry=valid ? JSON.stringify([wall.c,flag.clipDepth]) : "";
+  if (current && current.length===meshes.length && current.every(({mesh,clip,key})=>
+    key===geometry && meshes.includes(mesh) && !clip.destroyed && mesh.mask===clip)) return;
+  clearClip(id);
+  if (!meshes.length) return;
+  const points=openingCorners(wall.c,flag.clipDepth);
+  const entries=[];
+  for (const mesh of meshes) {
+    const clip=new PIXI.Graphics();
+    clip.eventMode="none";
+    clip.beginFill(0xffffff).drawPolygon(points).endFill();
+    mesh.parent.addChild(clip);
+    mesh.mask=clip;
+    entries.push({mesh,clip,key:geometry});
+  }
+  clips.set(id,entries);
+}
 function orderFloor(wall,mesh) {
   const layer=foundry.canvas.groups.PrimaryCanvasGroup.SORT_LAYERS.TILES;
   const panel=wall.object?.doorMeshes?.values().next().value;
@@ -200,11 +241,13 @@ function clearFloor(id) {
 
 export async function syncFloor(wall) {
   if (wall.parent!==canvas.scene) return;
-  const floor=wall.getFlag(ID,"pivotWall")?.floor;
+  syncClip(wall);
+  const flag=wall.getFlag(ID,"pivotWall");
+  const floor=flag?.floor;
   const id=wall.id;
   if (!floor || floor.level!==(canvas.level?.id??null) || !available(wall,canvas.level?.id)
     || floor.endpoints.some((n,i)=>wall.c[i]!==n)
-    || wall.animation?.type!=="swivel" || wall.animation.texture!==floor.texture) {
+    || wall.animation?.type!==(flag.mode==="retract"?"slide":"swivel") || wall.animation.texture!==floor.texture) {
     clearFloor(id);
     return;
   }
@@ -236,14 +279,18 @@ export async function syncFloor(wall) {
 Hooks.on("canvasReady",()=>{
   for (const wall of canvas.scene.walls) if (wall.getFlag(ID,"pivotWall")?.floor) void syncFloor(wall);
 });
-Hooks.on("canvasTearDown",()=>{for (const id of repairs.keys()) clearFloor(id);});
+Hooks.on("canvasTearDown",()=>{
+  for (const id of repairs.keys()) clearFloor(id);
+  for (const id of clips.keys()) clearClip(id);
+});
 Hooks.on("refreshWall",object=>{
+  syncClip(object.document);
   const mesh=repairs.get(object.document.id)?.mesh;
   if (mesh && !mesh.destroyed) orderFloor(object.document,mesh);
 });
 Hooks.on("updateWall",wall=>{if (canvas.ready) void syncFloor(wall);});
 Hooks.on("createWall",wall=>{if (canvas.ready) void syncFloor(wall);});
-Hooks.on("deleteWall",wall=>{if (wall.parent===canvas.scene) clearFloor(wall.id);});
+Hooks.on("deleteWall",wall=>{if (wall.parent===canvas.scene) { clearFloor(wall.id); clearClip(wall.id); }});
 
 Hooks.on("getSceneControlButtons",controls=>{
   if (!controls.tiles) return;
@@ -266,4 +313,6 @@ Hooks.on("getSceneControlButtons",controls=>{
   }
   register("mapCapture","Map Capture · Preview","fa-solid fa-crop-simple",configure);
   register("createTrick","Create Trick · Pivot Wall","fa-solid fa-door-open",configure);
+  register("retractingDoor","Create Trick · Retracting Secret Door","fa-solid fa-arrows-left-right",
+    (wall,scene,level)=>configure(wall,scene,level,"retract"));
 });
