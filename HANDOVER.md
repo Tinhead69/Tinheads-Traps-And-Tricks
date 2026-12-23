@@ -1,5 +1,11 @@
 # Trap Animator - Handover, 23 December 2026
 
+## v0.6.6.4 · Scene navigation spacing (local)
+
+When the Traps or Tricks flyout overlaps Foundry's scene navigation, the rendered navigation panel shifts right to clear the icons. The original styles are restored when the flyout closes. Foundry's scene navigation contains the level entries, so the whole panel moves together. Level selection and scene data are unchanged.
+
+Check this in Foundry v14 with multiple levels, including clicking a level while the flyout is open and restoring the panel after closing. Run `node --test tests/*.mjs`. This update is local.
+
 ## v0.6.6.3 · Vertical tool flyouts (local)
 
 Traps and Tricks now open a vertical column of square icons beside the Tiles tool column. Hover shows each action's name. The flyout aligns with the native column where possible, flips near the screen edge and closes on Escape or an outside click. It does not change level selection.

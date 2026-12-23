@@ -52,6 +52,27 @@ export function flyoutPosition(anchor, column, box, viewport) {
   };
 }
 
+// Scene levels live in Foundry's scene navigation. Move the rendered panel
+// only while it overlaps our flyout, and restore its exact inline styles.
+export function shiftNavigationForFlyout(nav, flyout, viewportWidth) {
+  if (!nav?.getBoundingClientRect || !nav.style) return ()=>{};
+  const n=nav.getBoundingClientRect(), f=flyout.getBoundingClientRect();
+  if (n.right<=f.left || n.left>=f.right || n.bottom<=f.top || n.top>=f.bottom
+    || n.width<=0 || n.height<=0) return ()=>{};
+  const shift=Math.ceil(f.right+4-n.left);
+  const saved=["translate","max-width"].map(key=>[key,nav.style.getPropertyValue(key),nav.style.getPropertyPriority(key)]);
+  nav.style.setProperty("translate",shift+"px 0px");
+  if (n.right+shift>viewportWidth-6) {
+    nav.style.setProperty("max-width",Math.max(40,viewportWidth-n.left-shift-6)+"px");
+  }
+  return ()=>{
+    for (const [key,value,priority] of saved) {
+      if (value) nav.style.setProperty(key,value,priority);
+      else nav.style.removeProperty(key);
+    }
+  };
+}
+
 function openMenu(title,items,event) {
   if (currentTitle===title) {closeCurrent?.(true);return;}
   closeCurrent?.();
@@ -66,9 +87,16 @@ function openMenu(title,items,event) {
   row.className="ta-scene-menu-actions";
   menu.append(row);
   const listeners=new AbortController();
+  let restoreNavigation=()=>{};
+  let navRender;
+  let closed=false;
   const close=(restoreFocus=false)=>{
+    if (closed) return;
+    closed=true;
     listeners.abort();
     Hooks.off("canvasTearDown",teardown);
+    if (navRender!=null) Hooks.off("renderSceneNavigation",navRender);
+    restoreNavigation();
     menu.remove();
     if (closeCurrent===close) {closeCurrent=null;currentTitle=null;}
     if (restoreFocus) anchor?.focus?.();
@@ -105,8 +133,20 @@ function openMenu(title,items,event) {
     {width:window.innerWidth,height:window.innerHeight});
   menu.style.left=position.left+"px";
   menu.style.top=position.top+"px";
+  const shiftNavigation=()=>{
+    restoreNavigation();
+    restoreNavigation=shiftNavigationForFlyout(globalThis.ui?.nav?.element,menu,window.innerWidth);
+  };
+  shiftNavigation();
+  navRender=Hooks.on("renderSceneNavigation",shiftNavigation);
   const options={capture:true,signal:listeners.signal};
-  document.addEventListener("pointerdown",e=>{if (!menu.contains(e.target) && !anchor?.contains?.(e.target)) close();},options);
+  document.addEventListener("pointerdown",e=>{
+    // Let navigation receive the complete click before moving it back.
+    if (!menu.contains(e.target) && !anchor?.contains?.(e.target) && !globalThis.ui?.nav?.element?.contains(e.target)) close();
+  },options);
+  document.addEventListener("click",e=>{
+    if (globalThis.ui?.nav?.element?.contains(e.target)) setTimeout(()=>close(),0);
+  },options);
   document.addEventListener("keydown",e=>{
     if (e.key==="Escape") {e.preventDefault();e.stopImmediatePropagation();close(true);}
     else if (["ArrowUp","ArrowDown"].includes(e.key) && menu.contains(document.activeElement)) {
