@@ -41,7 +41,13 @@ assert.equal(controls.tiles.tools.createTrick.visible,true);
 assert.equal(controls.tiles.tools.mapCapture.visible,true);
 globalThis.window=new EventTarget();
 globalThis.ui={notifications:{info(){}}};
-globalThis.CONST={WALL_DOOR_TYPES:{SECRET:2}};
+globalThis.CONST={WALL_DOOR_TYPES:{NONE:0,DOOR:1,SECRET:2}};
+const {availableDoor}=await import("../Scripts/pivot-wall.mjs");
+assert.equal(availableDoor({door:1,levels:["A"]},"A","retract"),true);
+assert.equal(availableDoor({door:1,levels:["A"]},"B","retract"),false);
+assert.equal(availableDoor({door:1},"A","pivot"),false);
+assert.equal(availableDoor({door:2},"A","retract"),true);
+assert.equal(availableDoor({door:0},"A","retract"),false);
 Hooks.off=(name,fn)=>{assert.equal(hooks[name],fn);delete hooks[name];};
 globalThis.PIXI={Graphics:class {
   clear(){return this;}
@@ -81,4 +87,9 @@ hooks.canvasTearDown();
 assert.equal(await leaving,null);
 assert.equal(hooks.canvasPan,undefined);
 assert.ok(overlay.destroyed);
-console.log("Pivot wall selection, orientation, native swivel settings and restoration passed");
+const normal={...a,door:1};
+const regular=selectDoor({walls:[normal]},null,"Retracting Door","retract");
+click(0,10,40);
+assert.equal(await regular,normal);
+assert.throws(()=>selectDoor({walls:[normal]},null,"Pivot Wall"),/No secret doors/);
+console.log("Pivot and regular door selection, native swivel settings and restoration passed");

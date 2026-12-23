@@ -495,7 +495,7 @@ Hooks.on("getSceneControlButtons",controls=>{
   };
 });
 
-async function resetAllTraps() {
+export async function resetAllTraps() {
   if (resetting || !canvas.ready) return;
   if (!game.users.activeGM?.isSelf) return ui.notifications.warn("Only the active GM can reset traps.");
   const scene=canvas.scene;

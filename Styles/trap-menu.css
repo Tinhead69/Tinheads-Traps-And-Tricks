@@ -191,3 +191,36 @@
   line-height: 1.25;
   padding: 5px;
 }
+.ta-scene-menu {
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  z-index: 1000;
+  width: max-content;
+  max-width: min(32rem, calc(100vw - 16px));
+  padding: 8px;
+  border: 1px solid #756347;
+  border-radius: 6px;
+  background: #24211d;
+  color: #f4e9d5;
+  box-shadow: 0 3px 12px #0008;
+}
+.ta-scene-menu-title {
+  display: block;
+  margin: 0 0 5px;
+  font-weight: bold;
+}
+.ta-scene-menu-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+.ta-scene-menu-actions button {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: auto;
+  padding: 5px 9px;
+  color: inherit;
+  white-space: nowrap;
+}

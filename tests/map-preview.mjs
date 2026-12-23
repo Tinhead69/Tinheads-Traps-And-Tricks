@@ -290,6 +290,8 @@ foundry.applications.api.DialogV2.wait=async ({render,buttons})=>{
   actions[1].fire("click");
   return buttons.find(b=>b.action==="save").callback();
 };
+wall.ds=0;
+wall.object={doorMeshes:new Set([{texture:{valid:true}}])};
 await configure(wall,scene,"upper","retract");
 assert.equal(wall.animation.type,"slide");
 assert.equal(wall.animation.direction,-1);

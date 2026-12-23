@@ -413,7 +413,7 @@ export async function previewCapture(door,grid,pivot=null) {
     observer.observe(view);
   }
   function readArtwork(bounds) {
-    const image=captureArtwork(bounds);
+    const image=captureArtwork(bounds,null,pivot?.doorMeshes??[]);
     if (image.height<3) throw new Error("The door is too long for a usable floor sample.");
     return image.getContext("2d").getImageData(0,0,image.width,image.height);
   }
@@ -443,7 +443,7 @@ export async function previewCapture(door,grid,pivot=null) {
         <div class="form-group"><label>Floor source</label><select name="sampling"><option value="auto">Automatic · Meet at centre</option><option value="a">A · Above</option><option value="b">B · Below</option></select></div>
         <p data-map-status role="status" class="hint"></p>
         <button type="button" data-map-reset>Reset mask</button>
-        ${pivot ? `<fieldset><legend>${pivot.mode==="retract" ? "Retracting secret door" : "Secret door · Centre pivot 90°"}</legend>
+        ${pivot ? `<fieldset><legend>${pivot.mode==="retract" ? "Retracting door" : "Secret door · Centre pivot 90°"}</legend>
         <div class="form-group"><label>Opening</label>
           <select name="direction"><option value="1">${pivot.mode==="retract" ? "Forward" : "Clockwise"}</option><option value="-1">${pivot.mode==="retract" ? "Reverse" : "Anticlockwise"}</option></select>
           <input type="number" name="seconds" value="3" min="0.1" step="0.1" required style="max-width:5em" aria-label="Duration in seconds"> seconds</div>
@@ -451,7 +451,7 @@ export async function previewCapture(door,grid,pivot=null) {
           <button type="button" data-pivot-action="closed">Closed</button>
           <button type="button" data-pivot-action="open">Open</button>
           <button type="button" data-pivot-action="play">Play preview</button>
-        </div><p class="hint">Preview only until saved. Use the GM secret door control to open and close the wall.</p></fieldset>` : ""}</section>`;
+        </div><p class="hint">Preview only until saved. Use the GM door control to open and close it.</p></fieldset>` : ""}</section>`;
     function render(event,app) {
       dialog=app ?? event.currentTarget;
       try {
@@ -467,7 +467,7 @@ export async function previewCapture(door,grid,pivot=null) {
       }
     }
     return await foundry.applications.api.DialogV2.wait({
-      ...trapDialog(650),window:{title:pivot?.mode==="retract" ? "Map Capture · Retracting secret door" : "Map Capture · Secret door pivot"},modal:false,rejectClose:false,content,
+      ...trapDialog(650),window:{title:pivot?.mode==="retract" ? "Map Capture · Retracting door" : "Map Capture · Secret door pivot"},modal:false,rejectClose:false,content,
       render,buttons:[
         ...(pivot ? [{action:"save",label:pivot.mode==="retract" ? "Save sliding door" : pivot.previous?"Update pivot":"Save pivot",callback:()=>readPivot?.()}] : []),
         ...(pivot?.previous ? [{action:"remove",label:"Remove door effect",callback:()=>"remove"}] : []),

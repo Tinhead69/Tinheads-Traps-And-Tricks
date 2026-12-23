@@ -26,15 +26,18 @@ export function nearestDoor(doors,point,tolerance) {
   return best;
 }
 
-function available(wall,level) {
+export function availableDoor(wall,level,mode="pivot") {
   const levels=Array.from(wall.levels ?? []);
-  return wall.door===CONST.WALL_DOOR_TYPES.SECRET && (!levels.length || levels.includes(level));
+  const {SECRET,DOOR}=CONST.WALL_DOOR_TYPES;
+  const isDoor=wall.door===SECRET || (mode==="retract" && DOOR!==undefined && wall.door===DOOR);
+  return isDoor && (!levels.length || levels.includes(level));
 }
 
-export function selectDoor(scene,level,title) {
-  const doors=[...scene.walls].filter(w=>available(w,level));
-  if (!doors.length) throw new Error("No secret doors on this level. Add one with Foundry’s Walls tools first.");
-  ui.notifications.info(title+" · Right-drag to pan, scroll to zoom, left-click a highlighted secret door. Escape cancels.");
+export function selectDoor(scene,level,title,mode="pivot") {
+  const doors=[...scene.walls].filter(w=>availableDoor(w,level,mode));
+  const kind=mode==="retract"?"doors":"secret doors";
+  if (!doors.length) throw new Error("No "+kind+" on this level. Add one with Foundry's Walls tools first.");
+  ui.notifications.info(title+" · Right-drag to pan, scroll to zoom, left-click a highlighted door. Escape cancels.");
   const stage=canvas.stage;
   const view=canvas.app.view;
   const overlay=stage.addChild(new PIXI.Graphics());
@@ -150,16 +153,22 @@ async function upload(image,name) {
 
 export async function configure(wall,scene,level,mode="pivot") {
   const previous=wall.getFlag(ID,"pivotWall");
+  let doorMeshes=[];
+  if (mode==="retract" && wall.animation?.texture) {
+    if (wall.ds===1) throw new Error("Close the door before capturing its artwork.");
+    doorMeshes=[...(wall.object?.doorMeshes??[])].filter(mesh=>!mesh.destroyed && mesh.texture?.valid);
+    if (!doorMeshes.length) throw new Error("The door artwork has not loaded. Close the door and try again.");
+  }
   const endpoints=Array.from(wall.c);
-  const before=JSON.stringify([previous,wall.toObject().animation,Array.from(wall.levels??[])]);
+  const before=JSON.stringify([previous,wall.toObject().animation,wall.door,Array.from(wall.levels??[])]);
   const door=pivotFrame(endpoints,1,canvas.level?.elevation.base??0);
   const assertCurrent=()=>{
     if (!game.user.isGM || !canvas.ready || canvas.scene!==scene || canvas.level?.id!==level
-      || scene.walls.get(wall.id)!==wall || !available(wall,level) || endpoints.some((n,i)=>wall.c[i]!==n)
-      || before!==JSON.stringify([wall.getFlag(ID,"pivotWall"),wall.toObject().animation,Array.from(wall.levels??[])]))
-      throw new Error("The door or viewed level changed. Select the secret door again.");
+      || scene.walls.get(wall.id)!==wall || !availableDoor(wall,level,mode) || endpoints.some((n,i)=>wall.c[i]!==n)
+      || before!==JSON.stringify([wall.getFlag(ID,"pivotWall"),wall.toObject().animation,wall.door,Array.from(wall.levels??[])]))
+      throw new Error("The door or viewed level changed. Select the door again.");
   };
-  const choice=await previewCapture(door,scene.grid.size,{previous,mode});
+  const choice=await previewCapture(door,scene.grid.size,{previous,mode,doorMeshes});
   if (!choice) return;
   assertCurrent();
   if (choice==="remove") {
@@ -176,7 +185,7 @@ export async function configure(wall,scene,level,mode="pivot") {
     ...(mode==="retract"?{clipDepth:panelDepth(door,choice.frame,choice.mask,choice.source)}:{})
   });
   await wall.update(update);
-  ui.notifications.info("Door effect saved. Open and close the secret door as GM.");
+  ui.notifications.info("Door effect saved. Open and close the door to test it.");
 }
 
 // Draw the repair as a non-interactive floor overlay, never a permanent tile.
@@ -201,7 +210,7 @@ export function syncClip(wall) {
   const valid=flag?.mode==="retract" && flag.floor?.level===(canvas.level?.id??null)
     && wall.animation?.type==="slide" && wall.animation.texture===flag.floor.texture
     && flag.floor.endpoints.every((n,i)=>wall.c[i]===n)
-    && available(wall,canvas.level?.id) && Number.isFinite(flag.clipDepth) && flag.clipDepth>0;
+    && availableDoor(wall,canvas.level?.id,"retract") && Number.isFinite(flag.clipDepth) && flag.clipDepth>0;
   const meshes=valid ? [...(wall.object?.doorMeshes??[])].filter(m=>!m.destroyed && m.parent) : [];
   const current=clips.get(id);
   const geometry=valid ? JSON.stringify([wall.c,flag.clipDepth]) : "";
@@ -245,7 +254,7 @@ export async function syncFloor(wall) {
   const flag=wall.getFlag(ID,"pivotWall");
   const floor=flag?.floor;
   const id=wall.id;
-  if (!floor || floor.level!==(canvas.level?.id??null) || !available(wall,canvas.level?.id)
+  if (!floor || floor.level!==(canvas.level?.id??null) || !availableDoor(wall,canvas.level?.id,flag.mode)
     || floor.endpoints.some((n,i)=>wall.c[i]!==n)
     || wall.animation?.type!==(flag.mode==="retract"?"slide":"swivel") || wall.animation.texture!==floor.texture) {
     clearFloor(id);
@@ -272,7 +281,7 @@ export async function syncFloor(wall) {
     if (repairs.get(id)!==pending) return;
     clearFloor(id);
     console.error("Trap Animator | Pivot floor",error);
-    if (game.user.isGM) ui.notifications.warn("Pivot floor could not be displayed. Recapture the secret door.");
+    if (game.user.isGM) ui.notifications.warn("Door floor could not be displayed. Recapture the door.");
   }
 }
 
@@ -295,7 +304,7 @@ Hooks.on("deleteWall",wall=>{if (wall.parent===canvas.scene) { clearFloor(wall.i
 Hooks.on("getSceneControlButtons",controls=>{
   if (!controls.tiles) return;
   const tools=controls.tiles.tools;
-  function register(name,title,icon,open) {
+  function register(name,title,icon,open,mode="pivot") {
   tools[name]={name,title,icon,
     order:Object.keys(tools).length,button:true,visible:game.user.isGM,
     onChange:async()=>{
@@ -303,7 +312,7 @@ Hooks.on("getSceneControlButtons",controls=>{
       busy=true;
       try {
         const scene=canvas.scene, level=canvas.level?.id;
-        const wall=await selectDoor(scene,level,title);
+        const wall=await selectDoor(scene,level,title,mode);
         if (wall && canvas.scene===scene && canvas.level?.id===level) await open(wall,scene,level);
       } catch(error) {
         console.error("Trap Animator | "+title,error);
@@ -313,6 +322,6 @@ Hooks.on("getSceneControlButtons",controls=>{
   }
   register("mapCapture","Map Capture · Preview","fa-solid fa-crop-simple",configure);
   register("createTrick","Create Trick · Pivot Wall","fa-solid fa-door-open",configure);
-  register("retractingDoor","Create Trick · Retracting Secret Door","fa-solid fa-arrows-left-right",
-    (wall,scene,level)=>configure(wall,scene,level,"retract"));
+  register("retractingDoor","Create Trick · Retracting Door","fa-solid fa-arrows-left-right",
+    (wall,scene,level)=>configure(wall,scene,level,"retract"),"retract");
 });

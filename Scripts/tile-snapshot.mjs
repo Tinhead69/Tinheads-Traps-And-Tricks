@@ -132,7 +132,7 @@ function renderSnapshot(placeable, frame) {
   return encodeSnapshot(captureArtwork(frame,placeable));
 }
 
-export function captureArtwork(frame,placeable = null) {
+export function captureArtwork(frame,placeable = null,doorMeshes = []) {
   const { primary, app } = canvas;
   const scale = Math.min(1, MAX_IMAGE_EDGE / Math.max(frame.width, frame.height));
   const width = Math.max(1, Math.round(frame.width * scale));
@@ -151,12 +151,13 @@ export function captureArtwork(frame,placeable = null) {
     const tileMeshes = new Set(canvas.tiles.placeables
       .filter(({ document, occluded }) => !document.hidden && !occluded)
       .map(({ mesh }) => mesh));
+    const doorArtwork=new Set(doorMeshes);
     const meshes = primary.children;
     const triggerIndex = placeable ? meshes.indexOf(placeable.mesh) : -1;
     for (const [index, mesh] of meshes.entries()) {
       const isTileArtwork = tileMeshes.has(mesh) && (mesh.elevation < frame.elevation
         || (mesh.elevation === frame.elevation && (triggerIndex >= 0 ? index <= triggerIndex : mesh.sort <= frame.sort)));
-      if (mesh !== primary.background && !isTileArtwork) continue;
+      if (mesh !== primary.background && !isTileArtwork && !doorArtwork.has(mesh)) continue;
       if (!mesh.visible || !mesh.renderable || !mesh.texture?.valid || mesh.alpha <= 0) continue;
 
       const sprite = new PIXI.Sprite(mesh.texture);

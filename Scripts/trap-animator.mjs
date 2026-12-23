@@ -14,6 +14,7 @@ import { migrateSpellGlyphs, postSpellTrap, spellTrapPayload } from "./spell-tra
 import { SLIDING_WALL, closeSlidingWall } from "./sliding-wall.mjs";
 import { SUMMONING_TRAP, triggerSummoningTrap } from "./summoning-trap.mjs";
 import { playFreeJB2a, playLightningBolt, publishTrapAnimation } from "./trap-effects.mjs";
+import "./scene-menus.mjs";
 
 const ID = "trap-animator";
 const DART_TEXTURE = `modules/${ID}/art/dart.svg`;

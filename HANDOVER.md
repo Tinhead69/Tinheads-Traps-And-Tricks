@@ -1,5 +1,17 @@
 # Trap Animator - Handover, 23 December 2026
 
+## v0.6.6.2 · Retracting doors (local)
+
+The Retracting Door trick now selects ordinary and secret Foundry doors on the viewed level. It preserves the door type and includes the native door artwork in capture when a texture is assigned. Close textured doors before capture. Pivot Wall and the general Map Capture picker remain restricted to secret doors.
+
+Verify a painted door and a native textured door in Foundry v14, including preview, opening, closing and removal. The update is local.
+
+## v0.6.6.1 · Grouped scene tools (local)
+
+The Tiles controls now show Traps and Tricks buttons. Each opens a compact row beside the button. Traps contains Create Trap and Reset All Traps. Tricks contains Map Capture, Pivot Wall, Retracting Secret Door and Rotating Torch. The menus call the existing actions and leave Foundry's native control groups and level selection unchanged.
+
+Run `node --test tests/*.mjs`. Verify menu placement, keyboard dismissal and level switching in Foundry v14. This update has not been pushed.
+
 ## v0.6.6 · Retracting secret doors (local implementation)
 
 Tiles → Create Trick · Retracting Secret Door selects an existing Foundry secret door and opens the shared Map Capture editor. Choose the direction and duration, preview the opening and closing, then save. The artwork slides beneath a fixed clip at the opening, revealing the reconstructed floor without squashing the texture. Horizontal and vertical doors follow their wall axis, and diagonal doors slide along the wall angle.
