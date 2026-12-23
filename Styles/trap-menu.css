@@ -196,31 +196,33 @@
   inset: auto;
   margin: 0;
   z-index: 1000;
-  width: max-content;
-  max-width: min(32rem, calc(100vw - 16px));
-  padding: 8px;
-  border: 1px solid #756347;
-  border-radius: 6px;
-  background: #24211d;
+  width: 38px;
+  max-height: calc(100vh - 12px);
+  overflow-y: auto;
+  padding: 0;
+  border: 0;
+  background: transparent;
   color: #f4e9d5;
-  box-shadow: 0 3px 12px #0008;
-}
-.ta-scene-menu-title {
-  display: block;
-  margin: 0 0 5px;
-  font-weight: bold;
 }
 .ta-scene-menu-actions {
   display: flex;
-  flex-wrap: wrap;
-  gap: 5px;
+  flex-direction: column;
+  gap: 4px;
 }
 .ta-scene-menu-actions button {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  width: auto;
-  padding: 5px 9px;
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  min-height: 36px;
+  padding: 0;
+  border: 1px solid #725a3e;
+  border-radius: 5px;
+  background: #1b1817f2;
   color: inherit;
-  white-space: nowrap;
+  font-size: 16px;
+}
+.ta-scene-menu-actions button:is(:hover, :focus-visible) {
+  border-color: #e6a545;
+  background: #3a2c20;
 }

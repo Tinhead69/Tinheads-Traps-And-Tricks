@@ -2,7 +2,11 @@ import assert from "node:assert/strict";
 const hooks={};
 globalThis.Hooks={on:(name,fn)=>{hooks[name]=fn;}};
 globalThis.game={user:{isGM:true}};
-const {groupSceneTools}=await import("../Scripts/scene-menus.mjs");
+const {groupSceneTools,flyoutPosition}=await import("../Scripts/scene-menus.mjs");
+assert.deepEqual(flyoutPosition({left:48,right:82,top:260,height:36},{width:36,height:360,top:12},
+  {width:38,height:156},{width:1000,height:600}),{left:86,top:12});
+assert.deepEqual(flyoutPosition({left:960,right:996,top:580,height:36},null,
+  {width:38,height:156},{width:1000,height:600}),{left:918,top:438});
 let ran=[],opened;
 const action=name=>({name,icon:"fa-solid fa-star",visible:true,order:2,onChange:()=>ran.push(name)});
 const native=action("native");

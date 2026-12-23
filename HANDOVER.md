@@ -1,5 +1,11 @@
 # Trap Animator - Handover, 23 December 2026
 
+## v0.6.6.3 · Vertical tool flyouts (local)
+
+Traps and Tricks now open a vertical column of square icons beside the Tiles tool column. Hover shows each action's name. The flyout aligns with the native column where possible, flips near the screen edge and closes on Escape or an outside click. It does not change level selection.
+
+Verify placement and tooltips in Foundry v14 with Levels visible. Run `node --test tests/*.mjs`. This update has not been pushed.
+
 ## v0.6.6.2 · Retracting doors (local)
 
 The Retracting Door trick now selects ordinary and secret Foundry doors on the viewed level. It preserves the door type and includes the native door artwork in capture when a texture is assigned. Close textured doors before capture. Pivot Wall and the general Map Capture picker remain restricted to secret doors.

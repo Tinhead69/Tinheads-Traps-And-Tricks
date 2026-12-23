@@ -37,7 +37,23 @@ export function groupSceneTools(tools, openMenu, isGM) {
 }
 
 let closeCurrent;
+let currentTitle;
+
+// Align the flyout with the top of the native tool column when available.
+export function flyoutPosition(anchor, column, box, viewport) {
+  const gap=4, margin=6;
+  const right=anchor.right+gap;
+  const left=anchor.left-box.width-gap;
+  const x=right+box.width<=viewport.width-margin ? right : left>=margin ? left : right;
+  const top=column && column.width<120 && column.height>anchor.height ? column.top : anchor.top;
+  return {
+    left:Math.max(margin,Math.min(x,viewport.width-box.width-margin)),
+    top:Math.max(margin,Math.min(top,viewport.height-box.height-margin))
+  };
+}
+
 function openMenu(title,items,event) {
+  if (currentTitle===title) {closeCurrent?.(true);return;}
   closeCurrent?.();
   if (!items.length) return;
   const anchor=event?.target?.closest?.("button, [data-tool], li") ?? event?.currentTarget;
@@ -46,10 +62,6 @@ function openMenu(title,items,event) {
   menu.className="ta-scene-menu";
   menu.setAttribute("role","group");
   menu.setAttribute("aria-label",title);
-  const heading=document.createElement("span");
-  heading.className="ta-scene-menu-title";
-  heading.textContent=title;
-  menu.append(heading);
   const row=document.createElement("div");
   row.className="ta-scene-menu-actions";
   menu.append(row);
@@ -58,18 +70,21 @@ function openMenu(title,items,event) {
     listeners.abort();
     Hooks.off("canvasTearDown",teardown);
     menu.remove();
-    if (closeCurrent===close) closeCurrent=null;
+    if (closeCurrent===close) {closeCurrent=null;currentTitle=null;}
     if (restoreFocus) anchor?.focus?.();
   };
   closeCurrent=close;
+  currentTitle=title;
   const teardown=Hooks.on("canvasTearDown",()=>close());
   for (const item of items) {
     const button=document.createElement("button");
     button.type="button";
+    button.title=item.label;
+    button.setAttribute("aria-label",item.label);
     const icon=document.createElement("i");
     icon.className=item.icon;
     icon.setAttribute("aria-hidden","true");
-    button.append(icon,document.createTextNode(item.label));
+    button.append(icon);
     button.addEventListener("click",()=>{
       close();
       Promise.resolve().then(item.run).catch(error=>{
@@ -85,19 +100,19 @@ function openMenu(title,items,event) {
     menu.setAttribute("popover","manual");
     menu.showPopover();
   }
-  const box=menu.getBoundingClientRect(), gap=8;
-  const right=rect.right+gap;
-  const x=right+box.width<=window.innerWidth-gap ? right : Math.max(gap,rect.left-box.width-gap);
-  menu.style.left=Math.max(gap,Math.min(x,window.innerWidth-box.width-gap))+"px";
-  menu.style.top=Math.max(gap,Math.min(rect.top,window.innerHeight-box.height-gap))+"px";
+  const column=anchor?.parentElement?.closest?.(".control-tools, .scene-control-tools, menu, ol, ul");
+  const position=flyoutPosition(rect,column?.getBoundingClientRect?.(),menu.getBoundingClientRect(),
+    {width:window.innerWidth,height:window.innerHeight});
+  menu.style.left=position.left+"px";
+  menu.style.top=position.top+"px";
   const options={capture:true,signal:listeners.signal};
   document.addEventListener("pointerdown",e=>{if (!menu.contains(e.target) && !anchor?.contains?.(e.target)) close();},options);
   document.addEventListener("keydown",e=>{
     if (e.key==="Escape") {e.preventDefault();e.stopImmediatePropagation();close(true);}
-    else if (["ArrowLeft","ArrowRight"].includes(e.key) && menu.contains(document.activeElement)) {
+    else if (["ArrowUp","ArrowDown"].includes(e.key) && menu.contains(document.activeElement)) {
       e.preventDefault();
       const buttons=[...row.querySelectorAll("button")], i=buttons.indexOf(document.activeElement);
-      buttons[(i+(e.key==="ArrowRight"?1:-1)+buttons.length)%buttons.length]?.focus();
+      buttons[(i+(e.key==="ArrowDown"?1:-1)+buttons.length)%buttons.length]?.focus();
     }
   },options);
   window.addEventListener("resize",()=>close(),{signal:listeners.signal});
