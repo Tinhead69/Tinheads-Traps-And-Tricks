@@ -363,7 +363,7 @@ export async function previewCapture(door,grid,pivot=null) {
       const hinge=form.elements.hinge;
       if (hinge) {
         hinge.value=prior?.hinge??"center";
-        const shown=door.rotation+orientation.angle;
+        const shown=door.rotation;
         const horizontal=Math.abs(Math.cos(shown))>=Math.abs(Math.sin(shown));
         const first=horizontal ? (Math.cos(shown)>0?"Left edge":"Right edge")
           : (Math.sin(shown)>0?"Top edge":"Bottom edge");
