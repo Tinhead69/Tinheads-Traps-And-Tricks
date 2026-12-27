@@ -41,8 +41,9 @@ export function maskEdge(mask,p,tolerance) {
   return nearest;
 }
 
-function drawDoubleDoor(ctx,panel,w,h,angle,direction=1,door,frame) {
-  const half=w/2, turn=angle*direction;
+function drawDoubleDoor(ctx,panel,w,h,angle,door,frame) {
+  // angle already includes the selected opening side.
+  const half=w/2, turn=angle;
   const relative=door.rotation-frame.rotation;
   const dx=door.width/2*Math.cos(relative)*w/frame.width;
   const dy=door.width/2*Math.sin(relative)*h/frame.height;
@@ -151,8 +152,8 @@ export async function previewCapture(door,grid,pivot=null) {
       if (tab==="pivot" && panel) {
         if (pivot?.mode==="retract") {
           drawRetractingPanel(ctx,panel,door,frame,source,mask,Number(form.elements.direction.value),angle);
-        } else if (form.elements.doubleDoors?.checked) {
-          drawDoubleDoor(ctx,panel,w,h,angle,Number(form.elements.direction.value),door,frame);
+        } else if (form.elements.doorType?.value==="double") {
+          drawDoubleDoor(ctx,panel,w,h,angle,door,frame);
         } else {
         const hinge=form.elements.hinge?.value??"center";
         const relative=door.rotation-frame.rotation;
@@ -383,25 +384,54 @@ export async function previewCapture(door,grid,pivot=null) {
       const prior=pivot.previous;
       direction.value=String(prior?.direction??1);
       const hinge=form.elements.hinge;
-      const doubleDoors=form.elements.doubleDoors;
+      const doorType=form.elements.doorType;
+      let singleHinge=prior?.hinge??"center";
       if (hinge) {
-        hinge.value=prior?.hinge??"center";
-        const shown=door.rotation;
-        const horizontal=Math.abs(Math.cos(shown))>=Math.abs(Math.sin(shown));
-        const first=horizontal ? (Math.cos(shown)>0?"Left edge":"Right edge")
-          : (Math.sin(shown)>0?"Top edge":"Bottom edge");
-        const second=horizontal ? (Math.cos(shown)>0?"Right edge":"Left edge")
-          : (Math.sin(shown)>0?"Bottom edge":"Top edge");
+        const horizontal=Math.abs(Math.cos(door.rotation))>=Math.abs(Math.sin(door.rotation));
+        const first=horizontal ? (Math.cos(door.rotation)>0?"Left edge":"Right edge")
+          : (Math.sin(door.rotation)>0?"Top edge":"Bottom edge");
+        const second=horizontal ? (Math.cos(door.rotation)>0?"Right edge":"Left edge")
+          : (Math.sin(door.rotation)>0?"Bottom edge":"Top edge");
         hinge.options[1].textContent=first;
         hinge.options[2].textContent=second;
+        hinge.value=singleHinge;
       }
-      if (doubleDoors) {
-        doubleDoors.checked=Boolean(prior?.doubleDoors??prior?.capture?.doubleDoors);
-        if (hinge?.closest("[data-single-hinge]")) hinge.closest("[data-single-hinge]").hidden=doubleDoors.checked;
+      if (doorType) {
+        doorType.value=Boolean(prior?.doubleDoors??prior?.capture?.doubleDoors)?"double":"single";
+        const syncDoorType=()=>{
+          if (!hinge) return;
+          if (doorType.value==="double") {
+            if (!hinge.disabled && hinge.value!=="both") singleHinge=hinge.value;
+            hinge.value="both";
+            hinge.disabled=true;
+          } else {
+            hinge.disabled=false;
+            hinge.value=singleHinge;
+          }
+        };
+        syncDoorType();
+        doorType.addEventListener("change",()=>{
+          syncDoorType();
+          preview("open");
+        });
       }
+      if (hinge) hinge.addEventListener("change",()=>{
+        if (!hinge.disabled) singleHinge=hinge.value;
+        preview("open");
+      });
       if (pivot.mode==="retract") {
         direction.options[0].textContent=slideDirection(door.rotation,1);
         direction.options[1].textContent=slideDirection(door.rotation,-1);
+      } else {
+        const openingSide=(sign)=>{
+          const nx=-Math.sin(door.rotation)*sign, ny=Math.cos(door.rotation)*sign;
+          const side=[];
+          if (Math.abs(ny)>0.25) side.push(ny<0?"up":"down");
+          if (Math.abs(nx)>0.25) side.push(nx<0?"left":"right");
+          return "Open toward "+side.join("-");
+        };
+        direction.options[0].textContent=openingSide(1);
+        direction.options[1].textContent=openingSide(-1);
       }
       seconds.value=String((prior?.duration??3000)/1000);
       const saved=prior?.capture;
@@ -440,22 +470,17 @@ export async function previewCapture(door,grid,pivot=null) {
       for (const button of form.querySelectorAll("[data-pivot-action]"))
         button.addEventListener("click",()=>preview(button.dataset.pivotAction));
       direction.addEventListener("change",()=>preview("open"));
-      hinge?.addEventListener("change",()=>preview("open"));
-      doubleDoors?.addEventListener("change",()=>{
-        if (hinge?.closest("[data-single-hinge]")) hinge.closest("[data-single-hinge]").hidden=doubleDoors.checked;
-        preview("open");
-      });
       readPivot=()=>{
         if (!form.reportValidity()) return null;
         if (!canSave) {
           ui.notifications.warn(status.textContent);
           return null;
         }
-        return {frame,mask,source,result,direction:Number(direction.value),hinge:form.elements.hinge?.value??"center",
-          doubleDoors:Boolean(form.elements.doubleDoors?.checked),mode:pivot.mode??"pivot",
+        return {frame,mask,source,result,direction:Number(direction.value),hinge:singleHinge,
+          doubleDoors:form.elements.doorType?.value==="double",mode:pivot.mode??"pivot",
           duration:Math.round(seconds.valueAsNumber*1000),
           capture:{width:w,height:h,mask,alignment:alignment.value,customAngle:customAngle.valueAsNumber,sampling:sampling.value,
-            doubleDoors:Boolean(form.elements.doubleDoors?.checked)}};
+            doubleDoors:form.elements.doorType?.value==="double"}};
       };
     }
     resize();
@@ -489,16 +514,21 @@ export async function previewCapture(door,grid,pivot=null) {
         </div>
         <div data-map-preview style="overflow:hidden;background:repeating-conic-gradient(#303238 0 25%,#44474e 0 50%) 0 0/20px 20px"></div>
         <p class="hint">Scroll to zoom. Shift-drag or middle-drag to pan. On Original, draw a mask or drag an orange edge to resize it.</p>
-        <div class="form-group"><label>Thickness (scene px)</label><input required type="number" name="thickness" min="1"></div>
-        <div class="form-group"><label>Offset (scene px)</label><input required type="number" name="offset" step="any"></div>
-        <div class="form-group"><label>Floor source</label><select name="sampling"><option value="auto">Automatic · Meet at centre</option><option value="a">A · Above</option><option value="b">B · Below</option></select></div>
+        <details class="ta-capture-adjustments"><summary>Capture adjustments</summary>
+          <div class="form-group"><label>Thickness (scene px)</label><input required type="number" name="thickness" min="1"></div>
+          <div class="form-group"><label>Offset (scene px)</label><input required type="number" name="offset" step="any"></div>
+          <div class="form-group"><label>Floor source</label><select name="sampling"><option value="auto">Automatic · Meet at centre</option><option value="a">A · Above</option><option value="b">B · Below</option></select></div>
+          <button type="button" data-map-reset>Reset mask</button>
+        </details>
         <p data-map-status role="status" class="hint"></p>
-        <button type="button" data-map-reset>Reset mask</button>
         ${pivot ? `<fieldset><legend>${pivot.mode==="retract" ? "Retracting door" : "Door motion"}</legend>
-        ${pivot.mode!=="retract" ? `<div class="form-group"><label><input type="checkbox" name="doubleDoors"> Double doors · open from centre</label></div>
-        <div class="form-group" data-single-hinge><label>Hinge</label><select name="hinge"><option value="center">Centre</option><option value="start">First edge</option><option value="end">Second edge</option></select></div>` : ""}
-        <div class="form-group"><label>Opening</label>
-          <select name="direction"><option value="1">${pivot.mode==="retract" ? "Forward" : "Clockwise"}</option><option value="-1">${pivot.mode==="retract" ? "Reverse" : "Anticlockwise"}</option></select>
+        ${pivot.mode!=="retract" ? `<div class="form-group"><label>Door type</label>
+          <select name="doorType"><option value="single">Single hinged</option><option value="double">Double hinged</option></select></div>
+        <div class="form-group"><label>Pivot</label><select name="hinge">
+          <option value="center">Centre</option><option value="start">First edge</option><option value="end">Second edge</option><option value="both">Both outer edges</option>
+        </select></div>` : ""}
+        <div class="form-group"><label>Opening direction</label>
+          <select name="direction"><option value="1">${pivot.mode==="retract" ? "Forward" : "Open toward side A"}</option><option value="-1">${pivot.mode==="retract" ? "Reverse" : "Open toward side B"}</option></select>
           <input type="number" name="seconds" value="3" min="0.1" step="0.1" required style="max-width:5em" aria-label="Duration in seconds"> seconds</div>
         <div style="display:flex;gap:4px">
           <button type="button" data-pivot-action="closed">Closed</button>
@@ -520,9 +550,9 @@ export async function previewCapture(door,grid,pivot=null) {
       }
     }
     return await foundry.applications.api.DialogV2.wait({
-      ...trapDialog(650),window:{title:pivot?.mode==="retract" ? "Map Capture · Retracting door" : "Map Capture · Secret door pivot"},modal:false,rejectClose:false,content,
+      ...trapDialog(650),window:{title:pivot?.mode==="retract" ? "Map Capture · Retracting door" : "Map Capture · Door Functions"},modal:false,rejectClose:false,content,
       render,buttons:[
-        ...(pivot ? [{action:"save",label:pivot.mode==="retract" ? "Save sliding door" : pivot.previous?"Update pivot":"Save pivot",callback:()=>readPivot?.()}] : []),
+        ...(pivot ? [{action:"save",label:pivot.mode==="retract" ? "Save sliding door" : pivot.previous?"Update door function":"Save door function",callback:()=>readPivot?.()}] : []),
         ...(pivot?.previous ? [{action:"remove",label:"Remove door effect",callback:()=>"remove"}] : []),
         {action:"close",label:"Close",default:true,callback:()=>null}]
     });
