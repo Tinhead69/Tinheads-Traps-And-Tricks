@@ -29,7 +29,7 @@ export function nearestDoor(doors,point,tolerance) {
 export function availableDoor(wall,level,mode="pivot") {
   const levels=Array.from(wall.levels ?? []);
   const {SECRET,DOOR}=CONST.WALL_DOOR_TYPES;
-  const isDoor=wall.door===SECRET || (mode==="retract" && DOOR!==undefined && wall.door===DOOR);
+  const isDoor=wall.door===SECRET || (["pivot","retract"].includes(mode) && DOOR!==undefined && wall.door===DOOR);
   return isDoor && (!levels.length || levels.includes(level));
 }
 
@@ -349,7 +349,7 @@ Hooks.on("getSceneControlButtons",controls=>{
     }};
   }
   register("mapCapture","Map Capture · Preview","fa-solid fa-crop-simple",configure);
-  register("createTrick","Create Trick · Pivot Wall","fa-solid fa-door-open",configure);
+  register("createTrick","Door Functions","fa-solid fa-door-open",configure);
   register("retractingDoor","Create Trick · Retracting Door","fa-solid fa-arrows-left-right",
     (wall,scene,level)=>configure(wall,scene,level,"retract"),"retract");
 });
