@@ -1,5 +1,9 @@
 # Trap Animator - Handover, 27 December 2026
 
+## v0.6.6.7 · Correct hinge edge labels
+
+Hinge edge labels now follow the door's actual scene orientation. Vertical doors show top/bottom; horizontal doors show left/right. This corrects labels that were using the capture preview's extra rotation. The selected hinge and opening direction are unchanged.
+
 ## v0.6.6.6 · Door Functions for ordinary doors
 
 Pivot Wall now appears as **Door Functions** and can select both ordinary and secret Foundry doors. Edge and centre hinge choices and opening direction are available for either door type. This is a correction to v0.6.6.5. Live Foundry verification is still needed.
