@@ -132,10 +132,15 @@ export async function previewCapture(door,grid,pivot=null) {
         if (pivot?.mode==="retract") {
           drawRetractingPanel(ctx,panel,door,frame,source,mask,Number(form.elements.direction.value),angle);
         } else {
+        const hinge=form.elements.hinge?.value??"center";
+        const relative=door.rotation-frame.rotation;
+        const sign=hinge==="start"?-1:hinge==="end"?1:0;
+        const pivotX=w/2+sign*door.width/2*Math.cos(relative)*w/frame.width;
+        const pivotY=h/2+sign*door.width/2*Math.sin(relative)*h/frame.height;
         ctx.save();
-        ctx.translate(w/2,h/2);
+        ctx.translate(pivotX,pivotY);
         ctx.rotate(angle);
-        ctx.drawImage(panel,-w/2,-h/2);
+        ctx.drawImage(panel,-pivotX,-pivotY);
         ctx.restore();
         }
       }
@@ -355,6 +360,18 @@ export async function previewCapture(door,grid,pivot=null) {
       const {direction,seconds}=form.elements;
       const prior=pivot.previous;
       direction.value=String(prior?.direction??1);
+      const hinge=form.elements.hinge;
+      if (hinge) {
+        hinge.value=prior?.hinge??"center";
+        const shown=door.rotation+orientation.angle;
+        const horizontal=Math.abs(Math.cos(shown))>=Math.abs(Math.sin(shown));
+        const first=horizontal ? (Math.cos(shown)>0?"Left edge":"Right edge")
+          : (Math.sin(shown)>0?"Top edge":"Bottom edge");
+        const second=horizontal ? (Math.cos(shown)>0?"Right edge":"Left edge")
+          : (Math.sin(shown)>0?"Bottom edge":"Top edge");
+        hinge.options[1].textContent=first;
+        hinge.options[2].textContent=second;
+      }
       if (pivot.mode==="retract") {
         direction.options[0].textContent=slideDirection(door.rotation,1);
         direction.options[1].textContent=slideDirection(door.rotation,-1);
@@ -396,13 +413,14 @@ export async function previewCapture(door,grid,pivot=null) {
       for (const button of form.querySelectorAll("[data-pivot-action]"))
         button.addEventListener("click",()=>preview(button.dataset.pivotAction));
       direction.addEventListener("change",()=>preview("open"));
+      hinge?.addEventListener("change",()=>preview("open"));
       readPivot=()=>{
         if (!form.reportValidity()) return null;
         if (!canSave) {
           ui.notifications.warn(status.textContent);
           return null;
         }
-        return {frame,mask,source,result,direction:Number(direction.value),mode:pivot.mode??"pivot",
+        return {frame,mask,source,result,direction:Number(direction.value),hinge:form.elements.hinge?.value??"center",mode:pivot.mode??"pivot",
           duration:Math.round(seconds.valueAsNumber*1000),
           capture:{width:w,height:h,mask,alignment:alignment.value,customAngle:customAngle.valueAsNumber,sampling:sampling.value}};
       };
@@ -443,7 +461,8 @@ export async function previewCapture(door,grid,pivot=null) {
         <div class="form-group"><label>Floor source</label><select name="sampling"><option value="auto">Automatic · Meet at centre</option><option value="a">A · Above</option><option value="b">B · Below</option></select></div>
         <p data-map-status role="status" class="hint"></p>
         <button type="button" data-map-reset>Reset mask</button>
-        ${pivot ? `<fieldset><legend>${pivot.mode==="retract" ? "Retracting door" : "Secret door · Centre pivot 90°"}</legend>
+        ${pivot ? `<fieldset><legend>${pivot.mode==="retract" ? "Retracting door" : "Secret door · 90° hinge"}</legend>
+        ${pivot.mode!=="retract" ? `<div class="form-group"><label>Hinge</label><select name="hinge"><option value="center">Centre</option><option value="start">First edge</option><option value="end">Second edge</option></select></div>` : ""}
         <div class="form-group"><label>Opening</label>
           <select name="direction"><option value="1">${pivot.mode==="retract" ? "Forward" : "Clockwise"}</option><option value="-1">${pivot.mode==="retract" ? "Reverse" : "Anticlockwise"}</option></select>
           <input type="number" name="seconds" value="3" min="0.1" step="0.1" required style="max-width:5em" aria-label="Duration in seconds"> seconds</div>
