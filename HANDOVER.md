@@ -1,5 +1,9 @@
 # Trap Animator - Handover, 27 December 2026
 
+## v0.6.6.9 · Double-door preview hinges
+
+The double-door preview now hinges each leaf at the matching endpoint of the actual Foundry door wall. It no longer uses the padded capture image edges as the hinge positions. The native Foundry Double Door Swing animation remains in use for the saved door. Live Foundry verification is still needed to confirm the visual preview matches the saved animation and that both leaves remain anchored at the wall.
+
 ## v0.6.6.8 · Captured double doors
 
 Map Capture can treat a captured door as two leaves. The preview splits the artwork at the centre and swings the leaves apart. Saving uses Foundry's native Double Door setting with Swing, so the door still uses Foundry's open/closed state and wall permissions. Single-door hinge options remain available when Double doors is off. Live Foundry verification is still needed for capture alignment, both opening directions, player clients, reload and removal.
