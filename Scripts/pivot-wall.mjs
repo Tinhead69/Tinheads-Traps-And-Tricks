@@ -90,14 +90,42 @@ export function selectDoor(scene,level,title,mode="pivot") {
   });
 }
 
-export function pivotUpdate(wall,texture,{direction,duration,thickness,mode="pivot"}) {
+export function pivotUpdate(wall,texture,{direction,duration,thickness,mode="pivot",hinge="center"}) {
+  if (mode==="retract") hinge="center";
   if (!texture || ![1,-1].includes(direction) || !Number.isInteger(duration) || duration<=0
     || !Number.isFinite(thickness) || thickness<=0 || !["pivot","retract"].includes(mode)) throw new Error("Check the door settings.");
+  if (!["center","start","end"].includes(hinge)) throw new Error("Choose the centre or one end of the door as the hinge.");
   const previous=wall.getFlag(ID,"pivotWall");
   const original=previous ? previous.original : wall.toObject().animation ?? null;
-  return {animation:{type:mode==="retract"?"slide":"swivel",strength:1,direction,duration,texture,double:false,flip:false},
-    ["flags."+ID+".pivotWall"]:{original,thickness,direction,duration,...(mode==="retract"?{mode}:{})}};
+  const type=mode==="retract"?"slide":hinge==="center"?"swivel":hingeAnimationType(hinge,direction);
+  return {animation:{type,strength:1,direction,duration,texture,double:false,flip:false},
+    ["flags."+ID+".pivotWall"]:{original,thickness,direction,duration,hinge,...(mode==="retract"?{mode}:{})}};
 }
+
+// Foundry's built-in Swivel always uses the door centre. This registered
+// animation keeps an endpoint fixed and moves the texture's centre around it.
+function hingeAnimationType(hinge,direction) {
+  return `trap-animator-hinge-${hinge}-${direction===-1?"ccw":"cw"}`;
+}
+
+Hooks.once("init",()=>{
+  for (const hinge of ["start","end"]) for (const direction of [1,-1]) {
+    const type=hingeAnimationType(hinge,direction), sign=hinge==="start"?-1:1;
+    const animate=function(open) {
+      const currentRotation=this.rotation;
+      const targetRotation=currentRotation+(open?1:-1)*direction*Math.PI/2;
+      const offset=sign*this.width/2;
+      const pivotX=this.x+offset*Math.cos(currentRotation);
+      const pivotY=this.y+offset*Math.sin(currentRotation);
+      return [
+        {parent:this,attribute:"rotation",to:targetRotation},
+        {parent:this,attribute:"x",to:pivotX-offset*Math.cos(targetRotation)},
+        {parent:this,attribute:"y",to:pivotY-offset*Math.sin(targetRotation)}
+      ];
+    };
+    CONFIG.Wall.animationTypes[type]={label:"Trap Animator · Edge hinge",duration:3000,animate};
+  }
+});
 
 export function restorePivot(previous) {
   return {animation:previous.original,["flags."+ID+".-=pivotWall"]:null};
@@ -233,7 +261,7 @@ export function syncClip(wall) {
 function orderFloor(wall,mesh) {
   const layer=foundry.canvas.groups.PrimaryCanvasGroup.SORT_LAYERS.TILES;
   const panel=wall.object?.doorMeshes?.values().next().value;
-  // Keep the patch above the map art and under the native swivel mesh.
+  // Keep the patch above the map art and under the animated door mesh.
   const beside=panel && panel.elevation===mesh.elevation && panel.sortLayer===layer;
   const sort=beside ? panel.sort : Number.MAX_SAFE_INTEGER;
   const zIndex=beside ? panel.zIndex-1 : 0;
@@ -256,7 +284,7 @@ export async function syncFloor(wall) {
   const id=wall.id;
   if (!floor || floor.level!==(canvas.level?.id??null) || !availableDoor(wall,canvas.level?.id,flag.mode)
     || floor.endpoints.some((n,i)=>wall.c[i]!==n)
-    || wall.animation?.type!==(flag.mode==="retract"?"slide":"swivel") || wall.animation.texture!==floor.texture) {
+    || wall.animation?.type!==(flag.mode==="retract"?"slide":flag.hinge&&flag.hinge!=="center"?hingeAnimationType(flag.hinge,flag.direction):"swivel") || wall.animation.texture!==floor.texture) {
     clearFloor(id);
     return;
   }
