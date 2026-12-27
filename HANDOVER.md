@@ -1,5 +1,11 @@
 # Trap Animator - Handover, 27 December 2026
 
+## v0.6.6.10 · Door setup and capture adjustments
+
+Map Capture's door controls are arranged as Door type, Pivot, and Opening direction. Single hinged and double hinged are selected from a dropdown. Pivot choices are labelled by the door's scene orientation; double doors show both outer edges. Opening direction options describe the side of the wall. The double-door preview applies the direction sign once, so the two opening sides produce opposite visible swings.
+
+Thickness, offset and floor source remain available under collapsed Capture adjustments. They are kept because they help fit the selected image and reconstruct the floor. Live Foundry verification remains outstanding.
+
 ## v0.6.6.9 · Double-door preview hinges
 
 The double-door preview now hinges each leaf at the matching endpoint of the actual Foundry door wall. It no longer uses the padded capture image edges as the hinge positions. The native Foundry Double Door Swing animation remains in use for the saved door. Live Foundry verification is still needed to confirm the visual preview matches the saved animation and that both leaves remain anchored at the wall.
