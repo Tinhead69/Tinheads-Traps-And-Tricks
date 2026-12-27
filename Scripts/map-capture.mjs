@@ -41,17 +41,23 @@ export function maskEdge(mask,p,tolerance) {
   return nearest;
 }
 
-function drawDoubleDoor(ctx,panel,w,h,angle,direction=1) {
+function drawDoubleDoor(ctx,panel,w,h,angle,direction=1,door,frame) {
   const half=w/2, turn=angle*direction;
+  const relative=door.rotation-frame.rotation;
+  const dx=door.width/2*Math.cos(relative)*w/frame.width;
+  const dy=door.width/2*Math.sin(relative)*h/frame.height;
+  const left={x:w/2-dx,y:h/2-dy};
+  const right={x:w/2+dx,y:h/2+dy};
+  // Rotate each half around the actual wall endpoint, not the padded capture edge.
   ctx.save();
-  ctx.translate(0,h/2);
+  ctx.translate(left.x,left.y);
   ctx.rotate(turn);
-  ctx.drawImage(panel,0,0,half,h,0,-h/2,half,h);
+  ctx.drawImage(panel,0,0,half,h,-left.x,-left.y,half,h);
   ctx.restore();
   ctx.save();
-  ctx.translate(w,h/2);
+  ctx.translate(right.x,right.y);
   ctx.rotate(-turn);
-  ctx.drawImage(panel,half,0,w-half,h,-(w-half),-h/2,w-half,h);
+  ctx.drawImage(panel,half,0,w-half,h,half-right.x,-right.y,w-half,h);
   ctx.restore();
 }
 
@@ -146,7 +152,7 @@ export async function previewCapture(door,grid,pivot=null) {
         if (pivot?.mode==="retract") {
           drawRetractingPanel(ctx,panel,door,frame,source,mask,Number(form.elements.direction.value),angle);
         } else if (form.elements.doubleDoors?.checked) {
-          drawDoubleDoor(ctx,panel,w,h,angle,Number(form.elements.direction.value));
+          drawDoubleDoor(ctx,panel,w,h,angle,Number(form.elements.direction.value),door,frame);
         } else {
         const hinge=form.elements.hinge?.value??"center";
         const relative=door.rotation-frame.rotation;
