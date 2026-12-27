@@ -1,5 +1,9 @@
 # Trap Animator - Handover, 27 December 2026
 
+## v0.6.6.6 · Door Functions for ordinary doors
+
+Pivot Wall now appears as **Door Functions** and can select both ordinary and secret Foundry doors. Edge and centre hinge choices and opening direction are available for either door type. This is a correction to v0.6.6.5. Live Foundry verification is still needed.
+
 ## v0.6.6.5 · Selectable door hinge (local)
 
 Pivot Wall now offers a centre hinge or either door edge. The edge names follow the door's displayed orientation: left/right for horizontal doors and top/bottom for vertical doors. Clockwise and anticlockwise remain the opening direction choices. The preview rotates the captured panel around the selected centre or endpoint. Centre uses Foundry's native Swivel; an edge uses the registered Trap Animator hinge animation, which moves the panel centre around a fixed endpoint.
