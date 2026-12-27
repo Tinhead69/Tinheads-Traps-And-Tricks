@@ -41,6 +41,20 @@ export function maskEdge(mask,p,tolerance) {
   return nearest;
 }
 
+function drawDoubleDoor(ctx,panel,w,h,angle,direction=1) {
+  const half=w/2, turn=angle*direction;
+  ctx.save();
+  ctx.translate(0,h/2);
+  ctx.rotate(turn);
+  ctx.drawImage(panel,0,0,half,h,0,-h/2,half,h);
+  ctx.restore();
+  ctx.save();
+  ctx.translate(w,h/2);
+  ctx.rotate(-turn);
+  ctx.drawImage(panel,half,0,w-half,h,-(w-half),-h/2,w-half,h);
+  ctx.restore();
+}
+
 const degree=Math.PI/180;
 function angleLabel(radians) {
   const tenths=Math.round(radians/degree*10);
@@ -131,6 +145,8 @@ export async function previewCapture(door,grid,pivot=null) {
       if (tab==="pivot" && panel) {
         if (pivot?.mode==="retract") {
           drawRetractingPanel(ctx,panel,door,frame,source,mask,Number(form.elements.direction.value),angle);
+        } else if (form.elements.doubleDoors?.checked) {
+          drawDoubleDoor(ctx,panel,w,h,angle,Number(form.elements.direction.value));
         } else {
         const hinge=form.elements.hinge?.value??"center";
         const relative=door.rotation-frame.rotation;
@@ -361,6 +377,7 @@ export async function previewCapture(door,grid,pivot=null) {
       const prior=pivot.previous;
       direction.value=String(prior?.direction??1);
       const hinge=form.elements.hinge;
+      const doubleDoors=form.elements.doubleDoors;
       if (hinge) {
         hinge.value=prior?.hinge??"center";
         const shown=door.rotation;
@@ -371,6 +388,10 @@ export async function previewCapture(door,grid,pivot=null) {
           : (Math.sin(shown)>0?"Bottom edge":"Top edge");
         hinge.options[1].textContent=first;
         hinge.options[2].textContent=second;
+      }
+      if (doubleDoors) {
+        doubleDoors.checked=Boolean(prior?.doubleDoors??prior?.capture?.doubleDoors);
+        if (hinge?.closest("[data-single-hinge]")) hinge.closest("[data-single-hinge]").hidden=doubleDoors.checked;
       }
       if (pivot.mode==="retract") {
         direction.options[0].textContent=slideDirection(door.rotation,1);
@@ -414,15 +435,21 @@ export async function previewCapture(door,grid,pivot=null) {
         button.addEventListener("click",()=>preview(button.dataset.pivotAction));
       direction.addEventListener("change",()=>preview("open"));
       hinge?.addEventListener("change",()=>preview("open"));
+      doubleDoors?.addEventListener("change",()=>{
+        if (hinge?.closest("[data-single-hinge]")) hinge.closest("[data-single-hinge]").hidden=doubleDoors.checked;
+        preview("open");
+      });
       readPivot=()=>{
         if (!form.reportValidity()) return null;
         if (!canSave) {
           ui.notifications.warn(status.textContent);
           return null;
         }
-        return {frame,mask,source,result,direction:Number(direction.value),hinge:form.elements.hinge?.value??"center",mode:pivot.mode??"pivot",
+        return {frame,mask,source,result,direction:Number(direction.value),hinge:form.elements.hinge?.value??"center",
+          doubleDoors:Boolean(form.elements.doubleDoors?.checked),mode:pivot.mode??"pivot",
           duration:Math.round(seconds.valueAsNumber*1000),
-          capture:{width:w,height:h,mask,alignment:alignment.value,customAngle:customAngle.valueAsNumber,sampling:sampling.value}};
+          capture:{width:w,height:h,mask,alignment:alignment.value,customAngle:customAngle.valueAsNumber,sampling:sampling.value,
+            doubleDoors:Boolean(form.elements.doubleDoors?.checked)}};
       };
     }
     resize();
@@ -461,8 +488,9 @@ export async function previewCapture(door,grid,pivot=null) {
         <div class="form-group"><label>Floor source</label><select name="sampling"><option value="auto">Automatic · Meet at centre</option><option value="a">A · Above</option><option value="b">B · Below</option></select></div>
         <p data-map-status role="status" class="hint"></p>
         <button type="button" data-map-reset>Reset mask</button>
-        ${pivot ? `<fieldset><legend>${pivot.mode==="retract" ? "Retracting door" : "Secret door · 90° hinge"}</legend>
-        ${pivot.mode!=="retract" ? `<div class="form-group"><label>Hinge</label><select name="hinge"><option value="center">Centre</option><option value="start">First edge</option><option value="end">Second edge</option></select></div>` : ""}
+        ${pivot ? `<fieldset><legend>${pivot.mode==="retract" ? "Retracting door" : "Door motion"}</legend>
+        ${pivot.mode!=="retract" ? `<div class="form-group"><label><input type="checkbox" name="doubleDoors"> Double doors · open from centre</label></div>
+        <div class="form-group" data-single-hinge><label>Hinge</label><select name="hinge"><option value="center">Centre</option><option value="start">First edge</option><option value="end">Second edge</option></select></div>` : ""}
         <div class="form-group"><label>Opening</label>
           <select name="direction"><option value="1">${pivot.mode==="retract" ? "Forward" : "Clockwise"}</option><option value="-1">${pivot.mode==="retract" ? "Reverse" : "Anticlockwise"}</option></select>
           <input type="number" name="seconds" value="3" min="0.1" step="0.1" required style="max-width:5em" aria-label="Duration in seconds"> seconds</div>
