@@ -90,16 +90,17 @@ export function selectDoor(scene,level,title,mode="pivot") {
   });
 }
 
-export function pivotUpdate(wall,texture,{direction,duration,thickness,mode="pivot",hinge="center"}) {
+export function pivotUpdate(wall,texture,{direction,duration,thickness,mode="pivot",hinge="center",doubleDoors=false}) {
   if (mode==="retract") hinge="center";
+  doubleDoors=mode==="pivot" && Boolean(doubleDoors);
   if (!texture || ![1,-1].includes(direction) || !Number.isInteger(duration) || duration<=0
     || !Number.isFinite(thickness) || thickness<=0 || !["pivot","retract"].includes(mode)) throw new Error("Check the door settings.");
   if (!["center","start","end"].includes(hinge)) throw new Error("Choose the centre or one end of the door as the hinge.");
   const previous=wall.getFlag(ID,"pivotWall");
   const original=previous ? previous.original : wall.toObject().animation ?? null;
-  const type=mode==="retract"?"slide":hinge==="center"?"swivel":hingeAnimationType(hinge,direction);
-  return {animation:{type,strength:1,direction,duration,texture,double:false,flip:false},
-    ["flags."+ID+".pivotWall"]:{original,thickness,direction,duration,hinge,...(mode==="retract"?{mode}:{})}};
+  const type=mode==="retract"?"slide":doubleDoors?"swing":hinge==="center"?"swivel":hingeAnimationType(hinge,direction);
+  return {animation:{type,strength:1,direction,duration,texture,double:doubleDoors,flip:false},
+    ["flags."+ID+".pivotWall"]:{original,thickness,direction,duration,hinge,doubleDoors,...(mode==="retract"?{mode}:{})}};
 }
 
 // Foundry's built-in Swivel always uses the door centre. This registered
@@ -284,7 +285,7 @@ export async function syncFloor(wall) {
   const id=wall.id;
   if (!floor || floor.level!==(canvas.level?.id??null) || !availableDoor(wall,canvas.level?.id,flag.mode)
     || floor.endpoints.some((n,i)=>wall.c[i]!==n)
-    || wall.animation?.type!==(flag.mode==="retract"?"slide":flag.hinge&&flag.hinge!=="center"?hingeAnimationType(flag.hinge,flag.direction):"swivel") || wall.animation.texture!==floor.texture) {
+    || wall.animation?.type!==(flag.mode==="retract"?"slide":flag.doubleDoors?"swing":flag.hinge&&flag.hinge!=="center"?hingeAnimationType(flag.hinge,flag.direction):"swivel") || wall.animation.texture!==floor.texture) {
     clearFloor(id);
     return;
   }
