@@ -1,4 +1,10 @@
-# Trap Animator - Handover, 23 December 2026
+# Trap Animator - Handover, 27 December 2026
+
+## v0.6.6.5 · Selectable door hinge (local)
+
+Pivot Wall now offers a centre hinge or either door edge. The edge names follow the door's displayed orientation: left/right for horizontal doors and top/bottom for vertical doors. Clockwise and anticlockwise remain the opening direction choices. The preview rotates the captured panel around the selected centre or endpoint. Centre uses Foundry's native Swivel; an edge uses the registered Trap Animator hinge animation, which moves the panel centre around a fixed endpoint.
+
+Live Foundry v14 verification is still needed for the edge animation, especially horizontal and vertical doors in both opening directions, the preview match, multiplayer clients, reopening after reload, and removing the effect. This update is local and has not been pushed.
 
 ## v0.6.6.4 · Scene navigation spacing (local)
 
